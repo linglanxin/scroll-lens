@@ -18,6 +18,7 @@ import {
 import { useAppStore } from "../../stores/appStore";
 import { useAuthStore } from "../../stores/authStore";
 import { useChatStore } from "../../stores/chatStore";
+import { ImportBookMenu } from "../novel/ImportBookMenu";
 import {
   DOC_ACCEPT,
   DOC_FORMAT_SUMMARY,
@@ -53,6 +54,7 @@ export function LeftSidebar({ onDragCleanup, onAppendDropNotice }: LeftSidebarPr
     deleteDoc,
     uploading,
     setMobileSidebarOpen,
+    openExternalBookModal,
     theme,
     toggleTheme,
   } = useAppStore();
@@ -202,16 +204,13 @@ export function LeftSidebar({ onDragCleanup, onAppendDropNotice }: LeftSidebarPr
                   e.target.value = "";
                 }}
               />
-              <button
-                type="button"
-                disabled={uploading}
-                onClick={() => bookInputRef.current?.click()}
-                className="sl-btn flex h-8 items-center gap-1.5 rounded-lg bg-accent px-2.5 text-xs font-medium text-accent-fg disabled:opacity-50"
-                title={`支持 ${NOVEL_FORMAT_SUMMARY}（支持直接拖拽文件到窗口）`}
-              >
-                <Upload className="h-3.5 w-3.5" />
-                <span>{uploading ? "解析中..." : "导入小说"}</span>
-              </button>
+              <ImportBookMenu
+                variant="sidebar"
+                align="right"
+                uploading={uploading}
+                onSelectLocal={() => bookInputRef.current?.click()}
+                onSelectExternal={() => openExternalBookModal()}
+              />
             </>
           ) : (
             <>
@@ -292,6 +291,15 @@ export function LeftSidebar({ onDragCleanup, onAppendDropNotice }: LeftSidebarPr
                       {isDropTarget ? (
                         <div className="mt-0.5 text-[11px] font-medium text-accent">
                           松开即可增量追更此书
+                        </div>
+                      ) : book.source_type === "external" && !book.has_full_text ? (
+                        <div className="sl-num mt-0.5 text-[11px] text-accent">
+                          {book.source_platform === "fanqie"
+                            ? "番茄伴读"
+                            : book.source_platform === "qidian"
+                              ? "起点伴读"
+                              : "外部伴读"}
+                          {" · "}已读第 {book.read_progress_ch} 章
                         </div>
                       ) : (
                         <div className="sl-num mt-0.5 text-[11px] text-ink-muted">

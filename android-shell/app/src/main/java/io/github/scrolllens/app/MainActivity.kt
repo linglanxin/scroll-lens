@@ -39,6 +39,9 @@ class MainActivity : AppCompatActivity() {
     private var loadedServerUrl: String? = null
     private var lastBackPressedMs: Long = 0L
     private var launchingServerConfig: Boolean = false
+    private var pageLoaded: Boolean = false
+    @Volatile
+    private var pendingShareJson: String? = null
 
     private val serverConfigLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -97,11 +100,18 @@ class MainActivity : AppCompatActivity() {
             BuildConfig.DEFAULT_SERVER_URL,
             BuildConfig.DEFAULT_SERVER_NAME
         )
+        handleIncomingShareIntent(intent)
         if (active == null) {
             launchServerConfigOnce()
         } else {
             loadServer(active.url)
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIncomingShareIntent(intent)
     }
 
     override fun onResume() {
@@ -143,10 +153,12 @@ class MainActivity : AppCompatActivity() {
 
         webView.webViewClient = object : WebViewClient() {
             override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
+                pageLoaded = false
                 errorOverlay.visibility = View.GONE
             }
 
             override fun onPageFinished(view: WebView?, url: String?) {
+                pageLoaded = true
                 progressBar.visibility = View.GONE
             }
 
@@ -245,8 +257,53 @@ class MainActivity : AppCompatActivity() {
 
     private fun loadServer(url: String) {
         loadedServerUrl = url
+        pageLoaded = false
         errorOverlay.visibility = View.GONE
         webView.loadUrl(url)
+    }
+
+    private fun handleIncomingShareIntent(intent: Intent?) {
+        if (intent == null || intent.action != Intent.ACTION_SEND) return
+        val mime = intent.type.orEmpty().lowercase()
+        val extraText = intent.getStringExtra(Intent.EXTRA_TEXT)
+        val extraSubject = intent.getStringExtra(Intent.EXTRA_SUBJECT)
+
+        if (mime.startsWith("image/")) {
+            @Suppress("DEPRECATION")
+            val uri = intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM) ?: return
+            Thread {
+                val encoded = ShareIntentParser.encodeSharedImageUri(this, uri)
+                if (encoded != null) {
+                    val json = ShareIntentParser.buildImageShareJson(
+                        base64Data = encoded.first,
+                        mimeType = encoded.second,
+                        captionText = extraText
+                    )
+                    runOnUiThread { deliverShareJson(json) }
+                }
+            }.start()
+        } else if (mime.startsWith("text/") || extraText != null || extraSubject != null) {
+            val json = ShareIntentParser.buildTextShareJson(extraSubject, extraText) ?: return
+            deliverShareJson(json)
+        }
+    }
+
+    private fun deliverShareJson(json: String) {
+        pendingShareJson = json
+        if (!pageLoaded) return
+        webView.evaluateJavascript(
+            "(function(){ if (window.__scrollLensReceiveShare) { window.__scrollLensReceiveShare($json); return 'ok'; } return 'wait'; })()"
+        ) { result ->
+            if (result == "\"ok\"") {
+                pendingShareJson = null
+            }
+        }
+    }
+
+    fun consumePendingShare(): String {
+        val current = pendingShareJson ?: ""
+        pendingShareJson = null
+        return current
     }
 
     @Suppress("DEPRECATION")

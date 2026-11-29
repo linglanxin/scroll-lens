@@ -42,8 +42,54 @@ export interface Book {
   read_progress_ch: number;
   has_cover?: boolean;
   cover_url?: string | null;
+  source_type?: "local" | "external";
+  source_platform?: "fanqie" | "qidian" | "other" | "";
+  source_url?: string;
+  synopsis?: string;
+  has_full_text?: boolean;
   created_at: string;
   updated_at: string;
+}
+
+export interface ExternalBookPreview {
+  source_platform: "fanqie" | "qidian" | "other";
+  source_url: string;
+  book_id: string;
+  title: string;
+  author: string;
+  synopsis: string;
+  cover_url_remote: string;
+  total_chapters: number;
+  read_progress_ch: number;
+  snippet: string;
+  fetched_remote: boolean;
+  note: string;
+}
+
+export interface ExternalBookCreatePayload {
+  title: string;
+  author?: string;
+  source_platform?: "fanqie" | "qidian" | "other" | "";
+  source_url?: string;
+  synopsis?: string;
+  total_chapters?: number;
+  read_progress_ch?: number;
+  cover_url_remote?: string | null;
+}
+
+export interface ChatImageAttachment {
+  id: string;
+  data_base64: string;
+  mime_type: "image/png" | "image/jpeg" | "image/webp";
+  previewUrl: string;
+  name?: string;
+}
+
+export interface IncomingSharePayload {
+  type: "text" | "image";
+  text?: string;
+  imageBase64?: string;
+  mimeType?: string;
 }
 
 export interface BookDetail extends Book {
@@ -358,6 +404,7 @@ export interface ChatStreamRequest {
   provider_id?: number | null;
   max_chapter?: number | null;
   scenario?: NovelScenario;
+  images?: Array<{ data_base64: string; mime_type: string }>;
 }
 
 export interface SSEHandlers {
@@ -379,7 +426,9 @@ declare global {
       getServerUrl?: () => string;
       getAppVersion?: () => string;
       setSystemTheme?: (isDark: boolean) => void;
+      consumePendingShare?: () => string;
     };
     __scrollLensHandleBack?: () => boolean;
+    __scrollLensReceiveShare?: (payload: IncomingSharePayload) => void;
   }
 }

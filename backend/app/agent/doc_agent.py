@@ -6,7 +6,7 @@ from typing import Any, AsyncIterator
 
 from app.agent.loop import run_tool_agent_loop
 from app.engines.document import search as doc_search
-from app.llm.base import BaseLLMAdapter, LLMMessage, ToolDefinition
+from app.llm.base import BaseLLMAdapter, ImageAttachment, LLMMessage, ToolDefinition
 
 PAGE_CITATION_RE = re.compile(r"\[p:(\d+)\]")
 
@@ -72,6 +72,7 @@ async def stream_document_agent(
     history_messages: list[LLMMessage],
     user_query: str,
     use_react_fallback: bool = False,
+    user_images: list[ImageAttachment] | None = None,
 ) -> AsyncIterator[dict[str, Any]]:
     doc_id = int(doc_row["id"])
     filename = str(doc_row["filename"])
@@ -101,7 +102,10 @@ async def stream_document_agent(
             "不要编造文档中没有的内容。\n\n"
             f"【文档正文】\n{doc_body}"
         )
-        messages = [*history_messages, LLMMessage(role="user", content=user_query)]
+        messages = [
+            *history_messages,
+            LLMMessage(role="user", content=user_query, images=list(user_images or [])),
+        ]
         chunks: list[str] = []
         async for ev in adapter.stream_chat(
             messages=messages,
@@ -154,7 +158,10 @@ async def stream_document_agent(
         "请先用 `list_doc_outline` 或 `search_doc_pages` 定位相关页码，再用 `read_doc_page` 精读原文。\n"
         "回答时必须在关键事实后附上 `[p:页码]` 格式引用（如 `[p:12]`），严禁编造页码或内容。"
     )
-    messages = [*history_messages, LLMMessage(role="user", content=user_query)]
+    messages = [
+        *history_messages,
+        LLMMessage(role="user", content=user_query, images=list(user_images or [])),
+    ]
 
     final_answer = ""
     tool_trace: list[dict[str, Any]] = []

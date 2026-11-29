@@ -23,6 +23,7 @@ from app.engines.novel.cards import (
     serialize_card_row,
     sync_card_to_aliases,
 )
+from app.engines.novel.external_source import fetch_public_cover_bytes, resolve_external_book
 from app.engines.novel.indexer import (
     append_book_chapters,
     ingest_book,
@@ -52,6 +53,11 @@ def _serialize_book(row: sqlite3.Row) -> dict:
     has_cover = bool(cover_path)
     data["has_cover"] = has_cover
     data["cover_url"] = f"/api/v1/books/{data['id']}/cover" if has_cover else None
+    data["source_type"] = str(data.get("source_type") or "local")
+    data["source_platform"] = str(data.get("source_platform") or "")
+    data["source_url"] = str(data.get("source_url") or "")
+    data["synopsis"] = str(data.get("synopsis") or "")
+    data["has_full_text"] = int(data.get("total_chars") or 0) > 0
     return data
 
 
@@ -134,6 +140,23 @@ class BookSettingsUpdate(BaseModel):
     title: Optional[str] = Field(default=None, min_length=1, max_length=200)
     author: Optional[str] = Field(default=None, max_length=120)
     read_progress_ch: Optional[int] = Field(default=None, ge=0)
+    synopsis: Optional[str] = Field(default=None, max_length=4000)
+    total_chapters: Optional[int] = Field(default=None, ge=0)
+
+
+class ExternalBookPreviewRequest(BaseModel):
+    input: str = Field(..., min_length=1, max_length=4000)
+
+
+class ExternalBookCreateRequest(BaseModel):
+    title: str = Field(..., min_length=1, max_length=200)
+    author: str = Field(default="", max_length=120)
+    source_platform: str = Field(default="other", pattern="^(fanqie|qidian|other|)$")
+    source_url: str = Field(default="", max_length=1000)
+    synopsis: str = Field(default="", max_length=4000)
+    total_chapters: int = Field(default=0, ge=0)
+    read_progress_ch: int = Field(default=0, ge=0)
+    cover_url_remote: Optional[str] = Field(default=None, max_length=1000)
 
 
 class VolumeSplitItem(BaseModel):
@@ -216,11 +239,66 @@ def list_books(
     with db.session() as conn:
         rows = conn.execute(
             "SELECT id, title, author, total_volumes, total_chapters, total_chars, "
-            "read_progress_ch, cover_path, created_at, updated_at FROM books "
+            "read_progress_ch, cover_path, source_type, source_platform, source_url, synopsis, "
+            "created_at, updated_at FROM books "
             "WHERE user_id = ? ORDER BY updated_at DESC, id DESC",
             (current_user.id,),
         ).fetchall()
     return [_serialize_book(r) for r in rows]
+
+
+@router.post("/external/preview")
+async def preview_external_book(
+    body: ExternalBookPreviewRequest,
+    current_user: CurrentUser = Depends(get_current_user),
+) -> dict:
+    _ = current_user
+    return await resolve_external_book(body.input)
+
+
+@router.post("/external", status_code=status.HTTP_201_CREATED)
+async def create_external_book(
+    body: ExternalBookCreateRequest,
+    current_user: CurrentUser = Depends(get_current_user),
+    db: Database = Depends(get_db),
+    settings: Settings = Depends(get_app_settings),
+) -> dict:
+    title = body.title.strip()
+    if not title:
+        raise HTTPException(status_code=400, detail="书名不能为空")
+    now = utcnow_iso()
+    eff_progress = max(0, body.read_progress_ch)
+    eff_total = max(body.total_chapters, eff_progress, 0)
+    platform = body.source_platform or "other"
+
+    with db.session() as conn:
+        cur = conn.execute(
+            "INSERT INTO books "
+            "(user_id, title, author, total_volumes, total_chapters, total_chars, "
+            "read_progress_ch, cover_path, source_type, source_platform, source_url, synopsis, created_at, updated_at) "
+            "VALUES (?, ?, ?, 0, ?, 0, ?, '', 'external', ?, ?, ?, ?, ?)",
+            (
+                current_user.id,
+                title,
+                body.author.strip(),
+                eff_total,
+                eff_progress,
+                platform,
+                body.source_url.strip(),
+                body.synopsis.strip(),
+                now,
+                now,
+            ),
+        )
+        book_id = int(cur.lastrowid)
+
+    cover = await fetch_public_cover_bytes(body.cover_url_remote)
+    if cover is not None:
+        _save_book_cover(settings, db, book_id, cover[0], cover[1])
+
+    with db.session() as conn:
+        row = _require_owned_book(conn, book_id, current_user.id)
+    return _serialize_book(row)
 
 
 @router.post("", status_code=status.HTTP_201_CREATED)
@@ -362,14 +440,29 @@ def update_book_settings(
         book = _require_owned_book(conn, book_id, current_user.id)
         new_title = body.title.strip() if body.title is not None else book["title"]
         new_author = body.author.strip() if body.author is not None else book["author"]
-        new_progress = (
-            min(body.read_progress_ch, int(book["total_chapters"]))
-            if body.read_progress_ch is not None
-            else book["read_progress_ch"]
-        )
+        new_synopsis = body.synopsis.strip() if body.synopsis is not None else str(book["synopsis"] or "")
+        has_full_text = int(book["total_chars"] or 0) > 0
+        cur_total = int(book["total_chapters"] or 0)
+
+        if has_full_text:
+            new_total = cur_total
+            new_progress = (
+                min(body.read_progress_ch, cur_total)
+                if body.read_progress_ch is not None
+                else int(book["read_progress_ch"] or 0)
+            )
+        else:
+            new_progress = (
+                max(0, body.read_progress_ch)
+                if body.read_progress_ch is not None
+                else int(book["read_progress_ch"] or 0)
+            )
+            requested_total = body.total_chapters if body.total_chapters is not None else cur_total
+            new_total = max(requested_total, new_progress)
+
         conn.execute(
-            "UPDATE books SET title = ?, author = ?, read_progress_ch = ?, updated_at = ? WHERE id = ?",
-            (new_title, new_author, new_progress, utcnow_iso(), book_id),
+            "UPDATE books SET title = ?, author = ?, synopsis = ?, total_chapters = ?, read_progress_ch = ?, updated_at = ? WHERE id = ?",
+            (new_title, new_author, new_synopsis, new_total, new_progress, utcnow_iso(), book_id),
         )
         updated = _require_owned_book(conn, book_id, current_user.id)
     return _serialize_book(updated)

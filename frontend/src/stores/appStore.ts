@@ -5,7 +5,10 @@ import { providersApi } from "../api/providers";
 import type {
   AppMode,
   Book,
+  ChatImageAttachment,
   DocumentItem,
+  ExternalBookCreatePayload,
+  IncomingSharePayload,
   NovelScenario,
   NovelWorkspaceTab,
   ProviderItem,
@@ -58,6 +61,9 @@ interface AppState {
   loadingDocs: boolean;
   uploading: boolean;
   actionError: string | null;
+  externalBookModalOpen: boolean;
+  externalBookPrefill: string;
+  pendingChatImages: ChatImageAttachment[];
 
   setMode: (mode: AppMode) => void;
   setActiveView: (view: ActiveView) => void;
@@ -73,6 +79,12 @@ interface AppState {
   clearPendingCardQuery: () => void;
   requestNovelQuestion: (draft: string, scenario?: NovelScenario) => void;
   clearPendingChatDraft: () => void;
+  openExternalBookModal: (prefill?: string) => void;
+  closeExternalBookModal: () => void;
+  addPendingChatImage: (img: ChatImageAttachment) => void;
+  removePendingChatImage: (id: string) => void;
+  clearPendingChatImages: () => void;
+  handleIncomingShare: (payload: IncomingSharePayload) => void;
   selectBook: (bookId: number | null) => void;
   selectDoc: (docId: number | null) => void;
   selectProvider: (providerId: number | null) => void;
@@ -84,6 +96,7 @@ interface AppState {
   refreshProviders: () => Promise<void>;
 
   uploadBook: (file: File, title?: string, author?: string) => Promise<Book>;
+  createExternalBook: (payload: ExternalBookCreatePayload) => Promise<Book>;
   appendBook: (bookId: number, file: File) => Promise<{ appended_chapters: number }>;
   deleteBook: (bookId: number) => Promise<void>;
   updateReadProgress: (bookId: number, chapterNum: number) => Promise<void>;
@@ -119,6 +132,9 @@ export const useAppStore = create<AppState>((set, get) => ({
   loadingDocs: false,
   uploading: false,
   actionError: null,
+  externalBookModalOpen: false,
+  externalBookPrefill: "",
+  pendingChatImages: [],
 
   setMode: (mode) => set({ mode, mobileSidebarOpen: false }),
   setActiveView: (activeView) => set({ activeView, mobileSidebarOpen: false }),
@@ -160,6 +176,91 @@ export const useAppStore = create<AppState>((set, get) => ({
       novelScenario: scenario ?? s.novelScenario,
     })),
   clearPendingChatDraft: () => set({ pendingChatDraft: null }),
+  openExternalBookModal: (prefill = "") =>
+    set({
+      externalBookModalOpen: true,
+      externalBookPrefill: prefill,
+      mobileSidebarOpen: false,
+    }),
+  closeExternalBookModal: () =>
+    set({ externalBookModalOpen: false, externalBookPrefill: "" }),
+  addPendingChatImage: (img) =>
+    set((s) => ({
+      pendingChatImages: [...s.pendingChatImages.slice(-2), img],
+    })),
+  removePendingChatImage: (id) =>
+    set((s) => ({
+      pendingChatImages: s.pendingChatImages.filter((item) => item.id !== id),
+    })),
+  clearPendingChatImages: () => set({ pendingChatImages: [] }),
+  handleIncomingShare: (payload) => {
+    const books = get().books;
+    const rawText = (payload.text ?? "").trim();
+    const urlMatch = rawText.match(/https?:\/\/[^\s<>\"'\]）)]+/i);
+    const sharedUrl = urlMatch ? urlMatch[0].replace(/[.,;!?，。；！？]+$/, "") : "";
+    const titleMatch = rawText.match(/《([^》]{1,80})》/);
+    const sharedTitle = titleMatch ? titleMatch[1].trim() : "";
+
+    const matchedBook = books.find(
+      (b) =>
+        (sharedUrl && b.source_url && b.source_url === sharedUrl) ||
+        (sharedTitle && b.title === sharedTitle)
+    );
+
+    if (payload.type === "image" && payload.imageBase64) {
+      const mime =
+        payload.mimeType === "image/png" || payload.mimeType === "image/webp"
+          ? payload.mimeType
+          : "image/jpeg";
+      const attachment: ChatImageAttachment = {
+        id: `share-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        data_base64: payload.imageBase64,
+        mime_type: mime,
+        previewUrl: `data:${mime};base64,${payload.imageBase64}`,
+        name: "阅读截图",
+      };
+      set((s) => ({
+        mode: "novel",
+        activeView: "workspace",
+        mobileView: "workspace",
+        novelTab: "chat",
+        mobileSidebarOpen: false,
+        pendingChatImages: [...s.pendingChatImages.slice(-2), attachment],
+        ...(matchedBook ? { selectedBookId: matchedBook.id } : {}),
+        ...(rawText ? { pendingChatDraft: rawText } : {}),
+      }));
+      return;
+    }
+
+    if (matchedBook) {
+      const strippedExcerpt = sharedUrl
+        ? rawText.replace(sharedUrl, "").trim()
+        : rawText;
+      set({
+        mode: "novel",
+        activeView: "workspace",
+        mobileView: "workspace",
+        novelTab: "chat",
+        mobileSidebarOpen: false,
+        selectedBookId: matchedBook.id,
+        ...(strippedExcerpt && strippedExcerpt !== `《${matchedBook.title}》`
+          ? { pendingChatDraft: `结合这段分享内容帮我分析：\n${strippedExcerpt}` }
+          : {}),
+      });
+      return;
+    }
+
+    if (rawText) {
+      set({
+        mode: "novel",
+        activeView: "workspace",
+        mobileView: "workspace",
+        mobileSidebarOpen: false,
+        externalBookModalOpen: true,
+        externalBookPrefill: rawText,
+      });
+    }
+  },
   selectBook: (selectedBookId) =>
     set({
       selectedBookId,
@@ -235,10 +336,33 @@ export const useAppStore = create<AppState>((set, get) => ({
     try {
       const book = await booksApi.upload(file, title, author);
       await get().refreshBooks();
-      set({ selectedBookId: book.id, uploading: false });
+      set({ selectedBookId: book.id, mobileView: "workspace", uploading: false });
       return book;
     } catch (err) {
       const msg = err instanceof Error ? err.message : "上传书籍失败";
+      set({ uploading: false, actionError: msg });
+      throw err;
+    }
+  },
+
+  createExternalBook: async (payload) => {
+    set({ uploading: true, actionError: null });
+    try {
+      const book = await booksApi.createExternal(payload);
+      await get().refreshBooks();
+      set({
+        selectedBookId: book.id,
+        mode: "novel",
+        activeView: "workspace",
+        mobileView: "workspace",
+        novelTab: "chat",
+        externalBookModalOpen: false,
+        externalBookPrefill: "",
+        uploading: false,
+      });
+      return book;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "添加外部书籍失败";
       set({ uploading: false, actionError: msg });
       throw err;
     }

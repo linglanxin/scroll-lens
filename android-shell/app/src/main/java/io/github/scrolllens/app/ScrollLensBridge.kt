@@ -32,4 +32,9 @@ class ScrollLensBridge(
             (activity as? MainActivity)?.applySystemBarTheme(isDark)
         }
     }
+
+    @JavascriptInterface
+    fun consumePendingShare(): String {
+        return (activity as? MainActivity)?.consumePendingShare() ?: ""
+    }
 }

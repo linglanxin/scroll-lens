@@ -6,6 +6,8 @@ import type {
   ChapterDetail,
   ChapterListResponse,
   DiscoveredEntity,
+  ExternalBookCreatePayload,
+  ExternalBookPreview,
   NovelCard,
   NovelCardType,
   Volume,
@@ -27,6 +29,18 @@ export const booksApi = {
     return apiFetch<Book>("/api/v1/books", { method: "POST", body: fd });
   },
 
+  previewExternal: (input: string) =>
+    apiFetch<ExternalBookPreview>("/api/v1/books/external/preview", {
+      method: "POST",
+      body: JSON.stringify({ input }),
+    }),
+
+  createExternal: (payload: ExternalBookCreatePayload) =>
+    apiFetch<Book>("/api/v1/books/external", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
   append: (bookId: number, file: File) => {
     const fd = new FormData();
     fd.append("file", file);
@@ -43,7 +57,13 @@ export const booksApi = {
 
   updateSettings: (
     bookId: number,
-    patch: { title?: string; author?: string; read_progress_ch?: number }
+    patch: {
+      title?: string;
+      author?: string;
+      read_progress_ch?: number;
+      synopsis?: string;
+      total_chapters?: number;
+    }
   ) =>
     apiFetch<Book>(`/api/v1/books/${bookId}/settings`, {
       method: "PATCH",

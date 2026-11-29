@@ -33,6 +33,13 @@ export function BookCover({ book, className = "" }: BookCoverProps) {
       : null;
 
   const palette = COVER_PALETTES[hashTitle(book.title) % COVER_PALETTES.length];
+  const isExternalCompanion = book.source_type === "external" && !book.has_full_text;
+  const platformTag =
+    book.source_platform === "fanqie"
+      ? "番茄"
+      : book.source_platform === "qidian"
+        ? "起点"
+        : "伴读";
   const pct =
     book.total_chapters > 0
       ? Math.min(100, Math.round((book.read_progress_ch / book.total_chapters) * 100))
@@ -61,15 +68,21 @@ export function BookCover({ book, className = "" }: BookCoverProps) {
               {book.title}
             </div>
             <div className={`mt-1 truncate text-[10px] ${palette.accent}`}>
-              {book.author?.trim() || `${book.total_volumes} 卷`}
+              {book.author?.trim() || (isExternalCompanion ? "伴读模式" : `${book.total_volumes} 卷`)}
             </div>
           </div>
         </div>
       )}
 
+      {isExternalCompanion && (
+        <span className="absolute left-1.5 top-1.5 rounded-md bg-accent/90 px-1.5 py-0.5 text-[10px] font-medium text-accent-fg shadow-sm">
+          {platformTag}
+        </span>
+      )}
+
       {/* Corner reading progress badge (Legado / Anx Reader / Readest pattern) */}
       <span className="sl-num absolute right-1.5 top-1.5 rounded-md bg-black/60 px-1.5 py-0.5 text-[10px] font-medium text-white">
-        {pct}%
+        {isExternalCompanion && book.total_chapters === 0 ? "伴读" : `${pct}%`}
       </span>
 
       {/* Thin bottom progress indicator */}

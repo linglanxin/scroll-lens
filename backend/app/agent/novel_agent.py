@@ -8,7 +8,7 @@ from typing import Any, AsyncIterator
 from app.agent.loop import run_tool_agent_loop
 from app.engines.novel import search as novel_search
 from app.engines.novel.cards import match_cards_for_query
-from app.llm.base import BaseLLMAdapter, LLMMessage, ToolDefinition
+from app.llm.base import BaseLLMAdapter, ImageAttachment, LLMMessage, ToolDefinition
 
 CH_CITATION_RE = re.compile(r"\[ch:(\d+)\]")
 
@@ -204,6 +204,63 @@ def extract_chapter_citations(
     ]
 
 
+def _build_companion_novel_system_prompt(
+    book_row: sqlite3.Row,
+    max_chapter: int,
+    scenario: str = "verify",
+    matched_cards: list[dict[str, Any]] | None = None,
+) -> str:
+    book_title = str(book_row["title"])
+    author = str(book_row["author"] or "").strip()
+    platform_raw = str(book_row["source_platform"] or "").strip()
+    platform_label = {
+        "fanqie": "番茄小说",
+        "qidian": "起点中文网",
+    }.get(platform_raw, "外部链接/伴读模式")
+    synopsis = str(book_row["synopsis"] or "").strip()
+    progress_label = f"第 {max_chapter} 章" if max_chapter > 0 else "未指定具体章节（请谨慎避免剧透后期结局）"
+
+    cards_block = ""
+    if matched_cards:
+        compact_cards = [
+            {
+                "real_name": c["real_name"],
+                "role_badge": c["role_badge"],
+                "aliases": c["aliases"],
+                "titles": c["titles"],
+                "status_summary": c["status_summary"],
+                "as_of_chapter": c["as_of_chapter"],
+            }
+            for c in matched_cards
+        ]
+        cards_block = (
+            "\n【本地已存档人物/势力档案（已按当前进度过滤）】\n"
+            + json.dumps(compact_cards, ensure_ascii=False)
+            + "\n"
+        )
+
+    scenario_hint = {
+        "verify": "【当前情景：严谨伴读】回答保持克制准确；未导入本地原文时不要伪造 `[ch:N]` 原文页码。",
+        "recap": "【当前情景：前情回顾】结合读者当前阅读进度与已记录线索，按时间线/主线/人物状态梳理回忆。",
+        "discuss": "【当前情景：防剧透推演】围绕已读进度展开设定讨论与合理推测，绝不提前揭示后续反转或结局。",
+    }.get(scenario, "")
+
+    return (
+        f"你是 ScrollLens（卷镜）网文伴读助手，当前正在陪读《{book_title}》"
+        f"（来源：{platform_label}"
+        f"{f' · 作者：{author}' if author else ''}；当前防剧透进度锁：**{progress_label}**）。\n"
+        f"{f'作品公开简介：{synopsis}\\n' if synopsis else ''}\n"
+        "⚠️ 当前状态说明：本书通过外部分享链接/书名添加，**暂未导入本地全文章节原文**。\n"
+        "请严格遵守以下规则：\n"
+        f"1. **防剧透绝对红线**：绝不剧透、暗示或提前总结 **{progress_label}** 之后的剧情、隐藏身份或结局。\n"
+        "2. **真实与诚实边界**：因本地尚无全文章节原文，切勿编造 `[ch:章节号]` 伪引用或假装引用原文逐字内容；"
+        "优先依据用户上传的阅读截图、本地已存笔记/档案（`query_wiki_notes`）以及你对公开设定的了解作答，并在开头/结尾简要提示「当前为伴读模式，导入本地 TXT/EPUB 后可解锁防剧透原文逐字核验」。\n"
+        "3. **截图优先**：如果用户附带了番茄/起点阅读截图，请仔细读取图中人物对话、人名、章节号和情节信息直接作答。\n\n"
+        f"{scenario_hint}"
+        f"{cards_block}"
+    )
+
+
 async def stream_novel_agent(
     conn: sqlite3.Connection,
     adapter: BaseLLMAdapter,
@@ -213,16 +270,19 @@ async def stream_novel_agent(
     max_chapter: int,
     use_react_fallback: bool = False,
     scenario: str = "verify",
+    user_images: list[ImageAttachment] | None = None,
 ) -> AsyncIterator[dict[str, Any]]:
     book_id = int(book_row["id"])
-    total_chapters = int(book_row["total_chapters"])
-    eff_max = max(1, min(max_chapter, total_chapters)) if total_chapters > 0 else 0
+    total_chapters = int(book_row["total_chapters"] or 0)
+    has_full_text = int(book_row["total_chars"] or 0) > 0
 
-    matched_cards = (
-        match_cards_for_query(conn, book_id, user_query, eff_max, limit=3)
-        if eff_max > 0
-        else []
-    )
+    if has_full_text:
+        eff_max = max(1, min(max_chapter, total_chapters)) if total_chapters > 0 else 0
+    else:
+        eff_max = max(0, max_chapter)
+
+    card_limit_ch = eff_max if eff_max > 0 else 10**6
+    matched_cards = match_cards_for_query(conn, book_id, user_query, card_limit_ch, limit=3)
     if matched_cards:
         yield {"event": "cards", "data": {"cards": matched_cards}}
 
@@ -232,6 +292,9 @@ async def stream_novel_agent(
         # Hard enforcement of eff_max regardless of what the LLM asks for
         req_max = int(args.get("max_chapter", eff_max)) if args.get("max_chapter") is not None else eff_max
         clamped_max = min(eff_max, max(1, req_max)) if eff_max > 0 else 0
+
+        if not has_full_text and name != "query_wiki_notes":
+            return {"notice": "当前为外部书籍伴读模式（未导入本地原文），仅支持查询已保存的 Wiki 设定笔记。"}
 
         if name == "list_volumes":
             return novel_search.list_volumes(conn, book_id, clamped_max)
@@ -290,23 +353,36 @@ async def stream_novel_agent(
             )
         return {"error": f"Unknown tool: {name}"}
 
-    messages = [*history_messages, LLMMessage(role="user", content=user_query)]
+    messages = [
+        *history_messages,
+        LLMMessage(role="user", content=user_query, images=list(user_images or [])),
+    ]
     eff_scenario = scenario if scenario in NOVEL_SCENARIO_CONFIG else "verify"
     scenario_temp = float(NOVEL_SCENARIO_CONFIG[eff_scenario]["temperature"])
-    system_prompt = _build_novel_system_prompt(
-        str(book_row["title"]),
-        total_chapters,
-        eff_max,
-        scenario=eff_scenario,
-        matched_cards=matched_cards,
-    )
+    if has_full_text:
+        system_prompt = _build_novel_system_prompt(
+            str(book_row["title"]),
+            total_chapters,
+            eff_max,
+            scenario=eff_scenario,
+            matched_cards=matched_cards,
+        )
+        active_tools = NOVEL_TOOLS
+    else:
+        system_prompt = _build_companion_novel_system_prompt(
+            book_row,
+            eff_max,
+            scenario=eff_scenario,
+            matched_cards=matched_cards,
+        )
+        active_tools = [t for t in NOVEL_TOOLS if t.name == "query_wiki_notes"]
 
     final_answer = ""
     tool_trace: list[dict[str, Any]] = []
     async for ev in run_tool_agent_loop(
         adapter=adapter,
         messages=messages,
-        tools=NOVEL_TOOLS,
+        tools=active_tools,
         system_prompt=system_prompt,
         executor=execute_tool,
         use_react_fallback=use_react_fallback,
@@ -319,7 +395,11 @@ async def stream_novel_agent(
             yield ev
 
     focus_kw = tracked_keywords[0] if tracked_keywords else (matched_cards[0]["real_name"] if matched_cards else "")
-    citations = extract_chapter_citations(conn, book_id, final_answer, eff_max, focus_keyword=focus_kw)
+    citations = (
+        extract_chapter_citations(conn, book_id, final_answer, eff_max, focus_keyword=focus_kw)
+        if has_full_text
+        else []
+    )
     yield {"event": "citations", "data": {"citations": citations}}
     yield {
         "event": "_complete",

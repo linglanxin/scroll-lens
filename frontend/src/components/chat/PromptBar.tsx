@@ -3,6 +3,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type ClipboardEvent,
   type KeyboardEvent,
 } from "react";
 import {
@@ -13,6 +14,8 @@ import {
   Check,
   Cpu,
   FileText,
+  ImagePlus,
+  Link2,
   ListTree,
   Lock,
   Paperclip,
@@ -20,11 +23,13 @@ import {
   Slash,
   Sparkles,
   Square,
+  Upload,
   Users,
   X,
 } from "lucide-react";
 import { useAppStore } from "../../stores/appStore";
 import type { Book, DocumentItem, NovelScenario } from "../../types/api";
+import { readImageFilesAsAttachments } from "../common/imageUtils";
 import {
   DOC_ACCEPT,
   DOC_FORMAT_SUMMARY,
@@ -128,22 +133,33 @@ export function PromptBar({
     uploadBook,
     uploadDoc,
     uploading,
+    pendingChatImages,
+    addPendingChatImage,
+    removePendingChatImage,
+    openExternalBookModal,
   } = useAppStore();
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const mobileTextareaRef = useRef<HTMLTextAreaElement>(null);
   const uploadInputRef = useRef<HTMLInputElement>(null);
+  const imageInputRef = useRef<HTMLInputElement>(null);
   const spoilerPopoverRef = useRef<HTMLDivElement>(null);
+  const attachMenuRef = useRef<HTMLDivElement>(null);
 
   const [slashOpen, setSlashOpen] = useState(false);
   const [slashIndex, setSlashIndex] = useState(0);
   const [spoilerOpen, setSpoilerOpen] = useState(false);
+  const [attachMenuOpen, setAttachMenuOpen] = useState(false);
   const [spoilerVal, setSpoilerVal] = useState<number>(1);
   const [focused, setFocused] = useState(false);
   const [mobileTrayOpen, setMobileTrayOpen] = useState(false);
   const [mobileTrayPanel, setMobileTrayPanel] = useState<
     "grid" | "spoiler" | "scenario" | "model" | "templates"
   >("grid");
+
+  const isExternalCompanion = Boolean(
+    activeBook && activeBook.source_type === "external" && !activeBook.has_full_text
+  );
 
   const activeScenario =
     NOVEL_SCENARIOS.find((s) => s.id === novelScenario) ?? NOVEL_SCENARIOS[0];
@@ -198,10 +214,17 @@ export function PromptBar({
       ) {
         setSpoilerOpen(false);
       }
+      if (
+        attachMenuOpen &&
+        attachMenuRef.current &&
+        !attachMenuRef.current.contains(e.target as Node)
+      ) {
+        setAttachMenuOpen(false);
+      }
     }
     document.addEventListener("mousedown", handleOutside);
     return () => document.removeEventListener("mousedown", handleOutside);
-  }, [spoilerOpen]);
+  }, [spoilerOpen, attachMenuOpen]);
 
   useEffect(() => {
     function handleAndroidBack(e: Event) {
@@ -270,9 +293,32 @@ export function PromptBar({
 
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
-      if (!isStreaming && draft.trim()) {
+      if (!isStreaming && (draft.trim() || pendingChatImages.length > 0)) {
         onSend();
       }
+    }
+  }
+
+  async function handleImageFiles(files: FileList | File[] | null) {
+    if (!files || files.length === 0) return;
+    const attachments = await readImageFilesAsAttachments(files, 3);
+    for (const att of attachments) {
+      addPendingChatImage(att);
+    }
+  }
+
+  function handlePaste(e: ClipboardEvent<HTMLTextAreaElement>) {
+    const items = Array.from(e.clipboardData?.items ?? []);
+    const imgFiles: File[] = [];
+    for (const item of items) {
+      if (item.kind === "file" && item.type.startsWith("image/")) {
+        const file = item.getAsFile();
+        if (file) imgFiles.push(file);
+      }
+    }
+    if (imgFiles.length > 0) {
+      e.preventDefault();
+      void handleImageFiles(imgFiles);
     }
   }
 
@@ -287,9 +333,42 @@ export function PromptBar({
 
   function commitSpoiler(val: number) {
     if (!activeBook) return;
-    const clamped = Math.max(1, Math.min(activeBook.total_chapters, val || 1));
+    const clamped = isExternalCompanion
+      ? Math.max(0, Number.isFinite(val) ? Math.floor(val) : 0)
+      : Math.max(1, Math.min(activeBook.total_chapters, val || 1));
     setSpoilerVal(clamped);
     void updateReadProgress(activeBook.id, clamped);
+  }
+
+  function renderImagePreviewStrip() {
+    if (pendingChatImages.length === 0) return null;
+    return (
+      <div className="flex flex-wrap items-center gap-2 border-b border-line/70 px-3 py-2">
+        {pendingChatImages.map((img) => (
+          <div
+            key={img.id}
+            className="relative h-14 w-14 overflow-hidden rounded-xl border border-line bg-elevated"
+          >
+            <img
+              src={img.previewUrl}
+              alt={img.name ?? "阅读截图"}
+              className="h-full w-full object-cover"
+            />
+            <button
+              type="button"
+              onClick={() => removePendingChatImage(img.id)}
+              className="absolute right-0.5 top-0.5 inline-flex h-5 w-5 items-center justify-center rounded-full bg-black/70 text-white hover:bg-danger"
+              aria-label="移除截图"
+            >
+              <X className="h-3 w-3" />
+            </button>
+          </div>
+        ))}
+        <span className="text-[11px] text-ink-muted">
+          已附带 {pendingChatImages.length} 张截图
+        </span>
+      </div>
+    );
   }
 
   return (
@@ -305,9 +384,21 @@ export function PromptBar({
           e.target.value = "";
         }}
       />
+      <input
+        ref={imageInputRef}
+        type="file"
+        multiple
+        accept="image/png,image/jpeg,image/webp"
+        className="hidden"
+        onChange={(e) => {
+          void handleImageFiles(e.target.files);
+          e.target.value = "";
+        }}
+      />
 
       {/* ===== Mobile WeChat / Telegram-style Composer (< md) ===== */}
       <div className="md:hidden border-t border-line bg-surface">
+        {renderImagePreviewStrip()}
         {/* Subtle indicator ONLY when user switched away from default mode */}
         {mode === "novel" && novelScenario !== "verify" && (
           <div className="flex items-center justify-between border-b border-line/70 bg-elevated/60 px-3 py-1 text-[11px] text-ink-secondary">
@@ -367,10 +458,11 @@ export function PromptBar({
                 if (mobileTrayOpen) closeMobileTray();
               }}
               onChange={(e) => setDraft(e.target.value)}
+              onPaste={handlePaste}
               onKeyDown={(e) => {
                 if (e.key === "Enter" && !e.shiftKey) {
                   e.preventDefault();
-                  if (!isStreaming && draft.trim()) {
+                  if (!isStreaming && (draft.trim() || pendingChatImages.length > 0)) {
                     closeMobileTray();
                     onSend();
                   }
@@ -399,7 +491,7 @@ export function PromptBar({
           ) : (
             <button
               type="button"
-              disabled={!draft.trim() || (!activeBook && !activeDoc)}
+              disabled={(!draft.trim() && pendingChatImages.length === 0) || (!activeBook && !activeDoc)}
               onClick={() => {
                 closeMobileTray();
                 onSend();
@@ -528,6 +620,34 @@ export function PromptBar({
                   </span>
                   <span className="text-[11px] font-medium text-ink">快捷模板</span>
                 </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    closeMobileTray();
+                    imageInputRef.current?.click();
+                  }}
+                  className="flex flex-col items-center gap-1 text-center"
+                >
+                  <span className="inline-flex h-12 w-12 items-center justify-center rounded-2xl border border-line bg-surface text-ink">
+                    <ImagePlus className="h-5 w-5 text-accent" />
+                  </span>
+                  <span className="text-[11px] font-medium text-ink">截图提问</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    closeMobileTray();
+                    openExternalBookModal();
+                  }}
+                  className="flex flex-col items-center gap-1 text-center"
+                >
+                  <span className="inline-flex h-12 w-12 items-center justify-center rounded-2xl border border-line bg-surface text-ink">
+                    <Link2 className="h-5 w-5 text-ink-secondary" />
+                  </span>
+                  <span className="text-[11px] font-medium text-ink">外部链接</span>
+                </button>
               </div>
             )}
 
@@ -615,8 +735,12 @@ export function PromptBar({
                 <div className="flex items-center gap-2.5">
                   <input
                     type="range"
-                    min={1}
-                    max={Math.max(1, activeBook.total_chapters)}
+                    min={isExternalCompanion ? 0 : 1}
+                    max={
+                      isExternalCompanion
+                        ? Math.max(activeBook.total_chapters, spoilerVal, 1000)
+                        : Math.max(1, activeBook.total_chapters)
+                    }
                     value={spoilerVal}
                     onChange={(e) => setSpoilerVal(Number(e.target.value))}
                     onMouseUp={() => commitSpoiler(spoilerVal)}
@@ -625,8 +749,12 @@ export function PromptBar({
                   />
                   <input
                     type="number"
-                    min={1}
-                    max={Math.max(1, activeBook.total_chapters)}
+                    min={isExternalCompanion ? 0 : 1}
+                    max={
+                      isExternalCompanion
+                        ? undefined
+                        : Math.max(1, activeBook.total_chapters)
+                    }
                     value={spoilerVal}
                     onChange={(e) => setSpoilerVal(Number(e.target.value))}
                     onBlur={() => commitSpoiler(spoilerVal)}
@@ -856,8 +984,12 @@ export function PromptBar({
                       <div className="mt-3 flex items-center gap-2.5">
                         <input
                           type="range"
-                          min={1}
-                          max={Math.max(1, activeBook.total_chapters)}
+                          min={isExternalCompanion ? 0 : 1}
+                          max={
+                            isExternalCompanion
+                              ? Math.max(activeBook.total_chapters, spoilerVal, 1000)
+                              : Math.max(1, activeBook.total_chapters)
+                          }
                           value={spoilerVal}
                           onChange={(e) => setSpoilerVal(Number(e.target.value))}
                           onMouseUp={() => commitSpoiler(spoilerVal)}
@@ -866,8 +998,12 @@ export function PromptBar({
                         />
                         <input
                           type="number"
-                          min={1}
-                          max={Math.max(1, activeBook.total_chapters)}
+                          min={isExternalCompanion ? 0 : 1}
+                          max={
+                            isExternalCompanion
+                              ? undefined
+                              : Math.max(1, activeBook.total_chapters)
+                          }
                           value={spoilerVal}
                           onChange={(e) => setSpoilerVal(Number(e.target.value))}
                           onBlur={() => commitSpoiler(spoilerVal)}
@@ -931,6 +1067,8 @@ export function PromptBar({
           </div>
         </div>
 
+        {renderImagePreviewStrip()}
+
         {/* Textarea Input */}
         <div className="px-3.5 pt-2.5 pb-1">
           <textarea
@@ -939,6 +1077,7 @@ export function PromptBar({
             value={draft}
             onFocus={() => setFocused(true)}
             onBlur={() => setFocused(false)}
+            onPaste={handlePaste}
             onChange={(e) => {
               setDraft(e.target.value);
               if (!e.target.value.startsWith("/")) {
@@ -948,7 +1087,9 @@ export function PromptBar({
             onKeyDown={handleKeyDown}
             placeholder={
               mode === "novel"
-                ? "追问剧情、人物伏笔或势力演变，输入 / 查看快捷模板..."
+                ? isExternalCompanion
+                  ? "伴读模式：可围绕剧情线索提问或粘贴/上传阅读截图，输入 / 查看模板..."
+                  : "追问剧情、人物伏笔或势力演变，输入 / 查看快捷模板..."
                 : "针对当前文档提问、提炼要点或核对条款，输入 / 查看模板..."
             }
             className="w-full resize-none bg-transparent text-[14.5px] leading-6 text-ink outline-none placeholder:text-ink-muted"
@@ -974,19 +1115,72 @@ export function PromptBar({
               <Slash className="h-4 w-4" />
             </button>
 
+            <div ref={attachMenuRef} className="relative">
+              <button
+                type="button"
+                disabled={uploading}
+                onClick={() => {
+                  if (mode === "novel") {
+                    setAttachMenuOpen((v) => !v);
+                  } else {
+                    uploadInputRef.current?.click();
+                  }
+                }}
+                className={`sl-btn inline-flex h-8 w-8 items-center justify-center rounded-lg text-ink-secondary hover:bg-hover hover:text-ink disabled:opacity-40 ${
+                  attachMenuOpen ? "bg-accent-soft text-accent" : ""
+                }`}
+                title={
+                  mode === "novel"
+                    ? "导入小说（选择本地书籍或番茄/起点外部链接）"
+                    : `快速上传文档（${DOC_FORMAT_SUMMARY}）`
+                }
+                aria-label="导入书籍或文档"
+              >
+                <Paperclip className="h-4 w-4" />
+              </button>
+
+              {attachMenuOpen && mode === "novel" && (
+                <div className="sl-animate-pop absolute bottom-full left-0 z-40 mb-2 w-56 rounded-2xl border border-line-strong bg-surface p-1.5 shadow-xl">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAttachMenuOpen(false);
+                      uploadInputRef.current?.click();
+                    }}
+                    className="flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left text-xs text-ink hover:bg-hover"
+                  >
+                    <Upload className="h-3.5 w-3.5 text-accent" />
+                    <div>
+                      <div className="font-medium">本地书籍</div>
+                      <div className="text-[10px] text-ink-muted">{NOVEL_FORMAT_SUMMARY}</div>
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAttachMenuOpen(false);
+                      openExternalBookModal();
+                    }}
+                    className="mt-0.5 flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left text-xs text-ink hover:bg-hover"
+                  >
+                    <Link2 className="h-3.5 w-3.5 text-accent" />
+                    <div>
+                      <div className="font-medium">外部链接（番茄 / 起点）</div>
+                      <div className="text-[10px] text-ink-muted">粘贴口令/链接免下载伴读</div>
+                    </div>
+                  </button>
+                </div>
+              )}
+            </div>
+
             <button
               type="button"
-              disabled={uploading}
-              onClick={() => uploadInputRef.current?.click()}
-              className="sl-btn inline-flex h-8 w-8 items-center justify-center rounded-lg text-ink-secondary hover:bg-hover hover:text-ink disabled:opacity-40"
-              title={
-                mode === "novel"
-                  ? `快速导入小说（${NOVEL_FORMAT_SUMMARY}）`
-                  : `快速上传文档（${DOC_FORMAT_SUMMARY}）`
-              }
-              aria-label="上传文件"
+              onClick={() => imageInputRef.current?.click()}
+              className="sl-btn inline-flex h-8 w-8 items-center justify-center rounded-lg text-ink-secondary hover:bg-hover hover:text-ink"
+              title="附带阅读截图提问（也支持 Ctrl+V 直接粘贴图片）"
+              aria-label="上传阅读截图"
             >
-              <Paperclip className="h-4 w-4" />
+              <ImagePlus className="h-4 w-4" />
             </button>
 
             {/* Compact Model Selector inside PromptBar */}
@@ -1040,7 +1234,7 @@ export function PromptBar({
             ) : (
               <button
                 type="button"
-                disabled={!draft.trim() || (!activeBook && !activeDoc)}
+                disabled={(!draft.trim() && pendingChatImages.length === 0) || (!activeBook && !activeDoc)}
                 onClick={onSend}
                 className="sl-btn inline-flex h-9 w-9 items-center justify-center rounded-xl bg-accent text-accent-fg disabled:opacity-35"
                 title="发送 (Enter)"

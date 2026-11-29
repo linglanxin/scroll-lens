@@ -30,6 +30,7 @@ import { useChatStore } from "../../stores/chatStore";
 import { useReaderStore } from "../../stores/readerStore";
 import type { ChatMessage, Citation, NovelCard, ToolTraceItem } from "../../types/api";
 import { BrandLogo } from "../common/BrandLogo";
+import { ImportBookMenu } from "../novel/ImportBookMenu";
 import {
   DOC_ACCEPT,
   DOC_FORMAT_BADGES,
@@ -202,12 +203,16 @@ export function ChatArea() {
     selectedBookId,
     selectedDocId,
     selectedProviderId,
+    pendingChatImages,
+    clearPendingChatImages,
     setRightPanelOpen,
     setActiveView,
     uploadBook,
+    appendBook,
     uploadDoc,
     refreshDocs,
     uploading,
+    openExternalBookModal,
   } = useAppStore();
 
   const {
@@ -248,6 +253,7 @@ export function ChatArea() {
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const emptyUploadRef = useRef<HTMLInputElement>(null);
+  const companionUpgradeRef = useRef<HTMLInputElement>(null);
   const turnRefs = useRef<Record<number, HTMLDivElement | null>>({});
   const initializedSessionKeyRef = useRef<string | null>(null);
 
@@ -520,9 +526,14 @@ export function ChatArea() {
   }
 
   async function handleSend() {
-    if (!targetId || !draft.trim() || isStreaming) return;
+    if (!targetId || (!draft.trim() && pendingChatImages.length === 0) || isStreaming) return;
     const text = draft;
+    const imgs = pendingChatImages.map((img) => ({
+      data_base64: img.data_base64,
+      mime_type: img.mime_type,
+    }));
     setDraft("");
+    clearPendingChatImages();
     await sendMessage({
       mode,
       targetId,
@@ -530,6 +541,7 @@ export function ChatArea() {
       providerId: selectedProviderId,
       maxChapter: mode === "novel" ? activeBook?.read_progress_ch : null,
       scenario: mode === "novel" ? novelScenario : undefined,
+      images: imgs,
     });
   }
 
@@ -614,29 +626,35 @@ export function ChatArea() {
         </div>
 
         <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
-          <button
-            type="button"
-            disabled={uploading}
-            onClick={() => emptyUploadRef.current?.click()}
-            className="sl-btn inline-flex h-10 items-center gap-1.5 rounded-xl bg-accent px-4 text-xs font-medium text-accent-fg disabled:opacity-50"
-          >
-            <Upload className="h-3.5 w-3.5" />
-            <span>
-              {uploading ? (
-                "解析入库中..."
-              ) : mode === "novel" ? (
-                <>
-                  <span className="md:hidden">选择小说导入</span>
-                  <span className="hidden md:inline">选择或拖拽导入小说</span>
-                </>
-              ) : (
-                <>
-                  <span className="md:hidden">选择文档上传</span>
-                  <span className="hidden md:inline">选择或拖拽上传文档</span>
-                </>
-              )}
-            </span>
-          </button>
+          {mode === "novel" ? (
+            <ImportBookMenu
+              variant="cta"
+              align="left"
+              uploading={uploading}
+              label="导入小说"
+              onSelectLocal={() => emptyUploadRef.current?.click()}
+              onSelectExternal={() => openExternalBookModal()}
+            />
+          ) : (
+            <button
+              type="button"
+              disabled={uploading}
+              onClick={() => emptyUploadRef.current?.click()}
+              className="sl-btn inline-flex h-10 items-center gap-1.5 rounded-xl bg-accent px-4 text-xs font-medium text-accent-fg disabled:opacity-50"
+            >
+              <Upload className="h-3.5 w-3.5" />
+              <span>
+                {uploading ? (
+                  "解析入库中..."
+                ) : (
+                  <>
+                    <span className="md:hidden">选择文档上传</span>
+                    <span className="hidden md:inline">选择或拖拽上传文档</span>
+                  </>
+                )}
+              </span>
+            </button>
+          )}
 
           {!selectedProviderId && (
             <button
@@ -773,6 +791,45 @@ export function ChatArea() {
               </button>
             )}
           </div>
+        </div>
+      )}
+
+      {/* External Book Companion Banner */}
+      {mode === "novel" && activeBook && activeBook.source_type === "external" && !activeBook.has_full_text && (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-accent/25 bg-accent-soft/45 px-3 sm:px-6 py-1.5 text-xs shrink-0">
+          <input
+            ref={companionUpgradeRef}
+            type="file"
+            accept={NOVEL_ACCEPT}
+            className="hidden"
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              e.target.value = "";
+              if (file && activeBook) {
+                void appendBook(activeBook.id, file);
+              }
+            }}
+          />
+          <div className="flex items-center gap-2 min-w-0">
+            <Sparkles className="h-3.5 w-3.5 shrink-0 text-accent" />
+            <span className="truncate text-[11px] text-ink">
+              {activeBook.source_platform === "fanqie"
+                ? "番茄小说 · 伴读模式"
+                : activeBook.source_platform === "qidian"
+                  ? "起点中文网 · 伴读模式"
+                  : "外部书籍 · 伴读模式"}
+              {" — "}支持结合截图与剧情笔记防剧透讨论，导入本地原文后可升级逐字核验
+            </span>
+          </div>
+          <button
+            type="button"
+            disabled={uploading}
+            onClick={() => companionUpgradeRef.current?.click()}
+            className="sl-btn inline-flex h-7 shrink-0 items-center gap-1 rounded-lg border border-accent/40 bg-surface px-2.5 text-[11px] font-medium text-accent hover:bg-accent hover:text-accent-fg disabled:opacity-50"
+          >
+            <Upload className="h-3 w-3" />
+            <span>{uploading ? "解析中..." : "导入原文升级"}</span>
+          </button>
         </div>
       )}
 
