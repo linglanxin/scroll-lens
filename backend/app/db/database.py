@@ -54,6 +54,10 @@ CREATE TABLE IF NOT EXISTS books (
     total_chars INTEGER NOT NULL DEFAULT 0,
     read_progress_ch INTEGER NOT NULL DEFAULT 0,
     cover_path TEXT NOT NULL DEFAULT '',
+    source_type TEXT NOT NULL DEFAULT 'local',
+    source_platform TEXT NOT NULL DEFAULT '',
+    source_url TEXT NOT NULL DEFAULT '',
+    synopsis TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
@@ -235,6 +239,22 @@ class Database:
             if "cover_path" not in book_cols:
                 conn.execute(
                     "ALTER TABLE books ADD COLUMN cover_path TEXT NOT NULL DEFAULT ''"
+                )
+            if "source_type" not in book_cols:
+                conn.execute(
+                    "ALTER TABLE books ADD COLUMN source_type TEXT NOT NULL DEFAULT 'local'"
+                )
+            if "source_platform" not in book_cols:
+                conn.execute(
+                    "ALTER TABLE books ADD COLUMN source_platform TEXT NOT NULL DEFAULT ''"
+                )
+            if "source_url" not in book_cols:
+                conn.execute(
+                    "ALTER TABLE books ADD COLUMN source_url TEXT NOT NULL DEFAULT ''"
+                )
+            if "synopsis" not in book_cols:
+                conn.execute(
+                    "ALTER TABLE books ADD COLUMN synopsis TEXT NOT NULL DEFAULT ''"
                 )
             session_cols = {
                 r["name"] for r in conn.execute("PRAGMA table_info(chat_sessions)").fetchall()

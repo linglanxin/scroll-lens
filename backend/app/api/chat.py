@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import base64
+import binascii
 import json
 import re
 import sqlite3
@@ -15,20 +17,47 @@ from app.config import Settings
 from app.core.deps import CurrentUser, get_app_settings, get_current_user, get_db
 from app.core.security import decrypt_api_key
 from app.db.database import Database, utcnow_iso
-from app.llm.base import LLMMessage
+from app.llm.base import ImageAttachment, LLMMessage
 from app.llm.factory import create_adapter
 
 router = APIRouter(prefix="/api/v1/chat", tags=["chat"])
+
+MAX_CHAT_IMAGE_BYTES = 6 * 1024 * 1024
+
+
+class ChatImageInput(BaseModel):
+    data_base64: str = Field(..., min_length=1)
+    mime_type: str = Field(default="image/jpeg", pattern="^image/(png|jpeg|jpg|webp)$")
 
 
 class ChatStreamRequest(BaseModel):
     mode: str = Field(..., pattern="^(novel|document)$")
     target_id: int = Field(..., ge=1)
-    message: str = Field(..., min_length=1, max_length=12000)
+    message: str = Field(default="", max_length=12000)
     session_id: Optional[int] = None
     provider_id: Optional[int] = None
     max_chapter: Optional[int] = Field(default=None, ge=1)
     scenario: Optional[str] = Field(default="verify", pattern="^(verify|recap|discuss)$")
+    images: list[ChatImageInput] = Field(default_factory=list, max_length=3)
+
+
+def _decode_chat_images(items: list[ChatImageInput]) -> list[ImageAttachment]:
+    attachments: list[ImageAttachment] = []
+    for item in items:
+        raw_b64 = item.data_base64.strip()
+        mime = item.mime_type.lower()
+        if mime == "image/jpg":
+            mime = "image/jpeg"
+        if raw_b64.startswith("data:") and "," in raw_b64:
+            raw_b64 = raw_b64.split(",", 1)[1].strip()
+        try:
+            decoded = base64.b64decode(raw_b64, validate=True)
+        except (binascii.Error, ValueError) as exc:
+            raise HTTPException(status_code=400, detail="上传的截图 Base64 格式无效") from exc
+        if not decoded or len(decoded) > MAX_CHAT_IMAGE_BYTES:
+            raise HTTPException(status_code=400, detail="单张截图大小需在 6 MB 以内")
+        attachments.append(ImageAttachment(data=decoded, mime_type=mime))
+    return attachments
 
 
 class SessionUpdateRequest(BaseModel):
@@ -333,6 +362,20 @@ async def chat_stream(
 ) -> StreamingResponse:
     secret_key = settings.resolved_secret_key()
     now = utcnow_iso()
+    user_images = _decode_chat_images(body.images)
+    raw_message = body.message.strip()
+    if not raw_message and not user_images:
+        raise HTTPException(status_code=422, detail="提问内容或阅读截图不能同时为空")
+    effective_query = (
+        raw_message
+        if raw_message
+        else "请结合这张阅读截图回答并帮我梳理其中的关键人物、设定或情节线索。"
+    )
+    persisted_user_text = (
+        f"[附带 {len(user_images)} 张截图]\n{raw_message}".strip()
+        if user_images
+        else raw_message
+    )
 
     with db.session() as conn:
         # 1. Verify target ownership
@@ -343,12 +386,19 @@ async def chat_stream(
             ).fetchone()
             if target is None:
                 raise HTTPException(status_code=404, detail="Book not found")
-            progress_ch = int(target["read_progress_ch"]) or int(target["total_chapters"])
-            eff_max_chapter = (
-                min(body.max_chapter, progress_ch)
-                if body.max_chapter is not None
-                else progress_ch
-            )
+            total_chars = int(target["total_chars"] or 0)
+            progress_ch = int(target["read_progress_ch"] or 0)
+            if total_chars > 0:
+                fallback_ch = progress_ch or int(target["total_chapters"] or 0)
+                eff_max_chapter = (
+                    min(body.max_chapter, fallback_ch)
+                    if body.max_chapter is not None
+                    else fallback_ch
+                )
+            else:
+                eff_max_chapter = (
+                    body.max_chapter if body.max_chapter is not None else progress_ch
+                )
         else:
             target = conn.execute(
                 "SELECT * FROM documents WHERE id = ? AND user_id = ?",
@@ -383,7 +433,7 @@ async def chat_stream(
                 raise HTTPException(status_code=400, detail="Session mode/target mismatch")
             session_id = int(sess["id"])
         else:
-            title_preview = body.message.strip().splitlines()[0][:40]
+            title_preview = persisted_user_text.splitlines()[0][:40]
             s_cur = conn.execute(
                 "INSERT INTO chat_sessions (user_id, mode, target_id, title, created_at, updated_at) "
                 "VALUES (?, ?, ?, ?, ?, ?)",
@@ -404,7 +454,7 @@ async def chat_stream(
         conn.execute(
             "INSERT INTO chat_messages (session_id, role, content, tool_trace_json, citations_json, created_at) "
             "VALUES (?, 'user', ?, '[]', '[]', ?)",
-            (session_id, body.message, now),
+            (session_id, persisted_user_text, now),
         )
         conn.execute(
             "UPDATE chat_sessions SET updated_at = ? WHERE id = ?",
@@ -435,10 +485,11 @@ async def chat_stream(
                         adapter=adapter,
                         book_row=target,
                         history_messages=history_messages,
-                        user_query=body.message,
+                        user_query=effective_query,
                         max_chapter=eff_max_chapter,
                         use_react_fallback=use_react,
                         scenario=body.scenario or "verify",
+                        user_images=user_images,
                     )
                 else:
                     stream = stream_document_agent(
@@ -446,8 +497,9 @@ async def chat_stream(
                         adapter=adapter,
                         doc_row=target,
                         history_messages=history_messages,
-                        user_query=body.message,
+                        user_query=effective_query,
                         use_react_fallback=use_react,
+                        user_images=user_images,
                     )
 
                 async for ev in stream:

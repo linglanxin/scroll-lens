@@ -13,6 +13,7 @@ import { useAppStore } from "../../stores/appStore";
 import { useAuthStore } from "../../stores/authStore";
 import { useChatStore } from "../../stores/chatStore";
 import { BookCover } from "../common/BookCover";
+import { ImportBookMenu } from "../novel/ImportBookMenu";
 import {
   DOC_ACCEPT,
   DOC_FORMAT_BADGES,
@@ -39,6 +40,7 @@ export function MobileBookshelf() {
     deleteDoc,
     setMobileView,
     setNovelTab,
+    openExternalBookModal,
   } = useAppStore();
   const { user, logout } = useAuthStore();
   const { newSession } = useChatStore();
@@ -171,25 +173,25 @@ export function MobileBookshelf() {
           </div>
         </div>
 
-        <button
-          type="button"
-          disabled={uploading}
-          onClick={() =>
-            mode === "novel"
-              ? bookInputRef.current?.click()
-              : docInputRef.current?.click()
-          }
-          className="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-xl bg-accent px-3.5 text-xs font-medium text-accent-fg disabled:opacity-50"
-        >
-          <Plus className="h-4 w-4 shrink-0" />
-          <span>
-            {uploading
-              ? "解析中..."
-              : mode === "novel"
-                ? "导入小说"
-                : "上传文档"}
-          </span>
-        </button>
+        {mode === "novel" ? (
+          <ImportBookMenu
+            variant="mobile-header"
+            align="right"
+            uploading={uploading}
+            onSelectLocal={() => bookInputRef.current?.click()}
+            onSelectExternal={() => openExternalBookModal()}
+          />
+        ) : (
+          <button
+            type="button"
+            disabled={uploading}
+            onClick={() => docInputRef.current?.click()}
+            className="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-xl bg-accent px-3.5 text-xs font-medium text-accent-fg disabled:opacity-50"
+          >
+            <Plus className="h-4 w-4 shrink-0" />
+            <span>{uploading ? "解析中..." : "上传文档"}</span>
+          </button>
+        )}
       </div>
 
       {/* Status / Error banners */}
@@ -246,15 +248,16 @@ export function MobileBookshelf() {
                   </span>
                 ))}
               </div>
-              <button
-                type="button"
-                disabled={uploading}
-                onClick={() => bookInputRef.current?.click()}
-                className="mt-5 inline-flex h-10 items-center gap-1.5 rounded-xl bg-accent px-5 text-xs font-medium text-accent-fg disabled:opacity-50"
-              >
-                <Upload className="h-4 w-4" />
-                <span>{uploading ? "解析入库中..." : "选择小说文件导入"}</span>
-              </button>
+              <div className="mt-5">
+                <ImportBookMenu
+                  variant="cta"
+                  align="left"
+                  uploading={uploading}
+                  label="选择导入方式"
+                  onSelectLocal={() => bookInputRef.current?.click()}
+                  onSelectExternal={() => openExternalBookModal()}
+                />
+              </div>
             </div>
           ) : (
             <div className="grid grid-cols-3 gap-x-3 gap-y-4">
@@ -276,7 +279,9 @@ export function MobileBookshelf() {
 
                     <div className="mt-0.5 flex items-center justify-between gap-1">
                       <span className="sl-num truncate text-[10.5px] text-ink-muted">
-                        {book.read_progress_ch}/{book.total_chapters}章
+                        {book.source_type === "external" && !book.has_full_text
+                          ? `伴读 · 第${book.read_progress_ch}章`
+                          : `${book.read_progress_ch}/${book.total_chapters}章`}
                       </span>
                       <button
                         type="button"
@@ -307,7 +312,11 @@ export function MobileBookshelf() {
                           className="flex h-9 w-full items-center gap-2 rounded-lg px-2.5 text-left text-xs text-ink hover:bg-hover"
                         >
                           <FilePlus2 className="h-3.5 w-3.5 text-accent" />
-                          <span>连载追更</span>
+                          <span>
+                            {book.source_type === "external" && !book.has_full_text
+                              ? "导入原文升级"
+                              : "连载追更"}
+                          </span>
                         </button>
                         {isConfirmDel ? (
                           <button

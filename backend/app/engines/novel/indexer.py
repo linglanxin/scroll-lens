@@ -111,7 +111,7 @@ def append_book_chapters(db: Database, book_id: int, parsed: ParsedBook) -> dict
 
     with db.session(immediate=True) as conn:
         book_row = conn.execute(
-            "SELECT total_chapters, total_chars, read_progress_ch FROM books WHERE id = ?",
+            "SELECT total_chapters, total_chars, read_progress_ch, source_type FROM books WHERE id = ?",
             (book_id,),
         ).fetchone()
         if book_row is None:
@@ -120,13 +120,19 @@ def append_book_chapters(db: Database, book_id: int, parsed: ParsedBook) -> dict
         old_total_chapters = int(book_row["total_chapters"])
         old_total_chars = int(book_row["total_chars"])
         old_progress = int(book_row["read_progress_ch"])
+        old_source_type = str(book_row["source_type"] or "local")
+        had_full_text = old_total_chars > 0
 
-        # Fetch last 20 chapter fingerprints/titles to reliably align overlap
-        tail_rows = conn.execute(
-            "SELECT chapter_num, title, fingerprint FROM chapters "
-            "WHERE book_id = ? ORDER BY chapter_num DESC LIMIT 20",
-            (book_id,),
-        ).fetchall()
+        # Only align overlapping chapters if full text already existed
+        tail_rows = (
+            conn.execute(
+                "SELECT chapter_num, title, fingerprint FROM chapters "
+                "WHERE book_id = ? ORDER BY chapter_num DESC LIMIT 20",
+                (book_id,),
+            ).fetchall()
+            if had_full_text
+            else []
+        )
         tail_fps = {r["fingerprint"]: r["chapter_num"] for r in tail_rows}
         last_existing = tail_rows[0] if tail_rows else None
 
@@ -171,7 +177,7 @@ def append_book_chapters(db: Database, book_id: int, parsed: ParsedBook) -> dict
         cur_vol_id = int(last_vol["id"]) if last_vol else None
         cur_vol_title = str(last_vol["title"]) if last_vol else ""
         cur_vol_num = int(last_vol["volume_num"]) if last_vol else 0
-        next_ch_num = old_total_chapters
+        next_ch_num = old_total_chapters if had_full_text else 0
         added_chars = 0
         to_index: list[tuple[int, int, str, str]] = []
 
@@ -215,10 +221,14 @@ def append_book_chapters(db: Database, book_id: int, parsed: ParsedBook) -> dict
         new_total_vols = conn.execute(
             "SELECT COUNT(*) FROM volumes WHERE book_id = ?", (book_id,)
         ).fetchone()[0]
-        new_progress = next_ch_num if old_progress >= old_total_chapters else old_progress
+        if old_source_type == "external" or not had_full_text:
+            # Preserve user's companion reading progress lock when upgrading with full text
+            new_progress = min(old_progress, next_ch_num) if old_progress > 0 else next_ch_num
+        else:
+            new_progress = next_ch_num if old_progress >= old_total_chapters else old_progress
         conn.execute(
             "UPDATE books SET total_volumes = ?, total_chapters = ?, total_chars = ?, "
-            "read_progress_ch = ?, updated_at = ? WHERE id = ?",
+            "read_progress_ch = ?, source_type = 'local', updated_at = ? WHERE id = ?",
             (
                 new_total_vols,
                 next_ch_num,

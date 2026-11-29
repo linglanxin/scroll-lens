@@ -50,6 +50,7 @@ interface ChatState {
     providerId?: number | null;
     maxChapter?: number | null;
     scenario?: NovelScenario;
+    images?: Array<{ data_base64: string; mime_type: string }>;
   }) => Promise<void>;
   stopStreaming: () => void;
   clearError: () => void;
@@ -262,16 +263,21 @@ export const useChatStore = create<ChatState>((set, get) => ({
     }
   },
 
-  sendMessage: async ({ mode, targetId, message, providerId, maxChapter, scenario }) => {
+  sendMessage: async ({ mode, targetId, message, providerId, maxChapter, scenario, images }) => {
     const trimmed = message.trim();
-    if (!trimmed || get().isStreaming) return;
+    const imgList = images ?? [];
+    if ((!trimmed && imgList.length === 0) || get().isStreaming) return;
 
     const ac = new AbortController();
+    const displayContent =
+      imgList.length > 0
+        ? `[附带 ${imgList.length} 张截图]${trimmed ? `\n${trimmed}` : ""}`
+        : trimmed;
     const optimisticUserMsg: ChatMessage = {
       id: Date.now(),
       session_id: get().activeSessionId ?? 0,
       role: "user",
-      content: trimmed,
+      content: displayContent,
       tool_trace: [],
       citations: [],
       created_at: new Date().toISOString(),
@@ -302,6 +308,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
           provider_id: providerId ?? null,
           max_chapter: mode === "novel" ? (maxChapter ?? null) : null,
           scenario: mode === "novel" ? (scenario ?? "verify") : undefined,
+          images: imgList.length > 0 ? imgList : undefined,
         },
         {
           onSession: (sid) => {

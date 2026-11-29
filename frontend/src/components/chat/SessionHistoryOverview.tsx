@@ -48,6 +48,8 @@ export function SessionHistoryOverview() {
     selectedBookId,
     selectedDocId,
     selectedProviderId,
+    pendingChatImages,
+    clearPendingChatImages,
     setActiveView,
   } = useAppStore();
 
@@ -157,9 +159,14 @@ export function SessionHistoryOverview() {
   }
 
   async function handleQuickStartSend() {
-    if (!targetId || !draft.trim() || isStreaming) return;
+    if (!targetId || (!draft.trim() && pendingChatImages.length === 0) || isStreaming) return;
     const text = draft;
+    const imgs = pendingChatImages.map((img) => ({
+      data_base64: img.data_base64,
+      mime_type: img.mime_type,
+    }));
     setDraft("");
+    clearPendingChatImages();
     newSession();
     await sendMessage({
       mode,
@@ -168,6 +175,7 @@ export function SessionHistoryOverview() {
       providerId: selectedProviderId,
       maxChapter: mode === "novel" ? activeBook?.read_progress_ch : null,
       scenario: mode === "novel" ? novelScenario : undefined,
+      images: imgs,
     });
   }
 

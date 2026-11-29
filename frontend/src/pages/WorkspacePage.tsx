@@ -4,6 +4,7 @@ import { LeftSidebar, type DropNotice } from "../components/layout/LeftSidebar";
 import { ChatArea } from "../components/chat/ChatArea";
 import { NovelCardsView } from "../components/novel/NovelCardsView";
 import { NovelReaderView } from "../components/novel/NovelReaderView";
+import { ExternalBookModal } from "../components/novel/ExternalBookModal";
 import { MobileBookshelf } from "../components/mobile/MobileBookshelf";
 import { NovelRightPanel } from "../components/novel/NovelRightPanel";
 import { DocumentRightPanel } from "../components/document/DocumentRightPanel";
@@ -392,6 +393,8 @@ export function WorkspacePage() {
           </div>
         </div>
       )}
+
+      <ExternalBookModal />
     </div>
   );
 }

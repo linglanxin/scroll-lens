@@ -17,8 +17,29 @@ export function App() {
   }, [hydrate]);
 
   useEffect(() => {
+    window.__scrollLensReceiveShare = (payload) => {
+      useAppStore.getState().handleIncomingShare(payload);
+    };
+    return () => {
+      delete window.__scrollLensReceiveShare;
+    };
+  }, []);
+
+  useEffect(() => {
     if (user) {
-      void loadAll();
+      void loadAll().then(() => {
+        const raw = window.ScrollLensApp?.consumePendingShare?.();
+        if (raw) {
+          try {
+            const parsed = JSON.parse(raw);
+            if (parsed && typeof parsed === "object") {
+              useAppStore.getState().handleIncomingShare(parsed);
+            }
+          } catch {
+            // ignore malformed share payload
+          }
+        }
+      });
     }
   }, [user, loadAll]);
 
