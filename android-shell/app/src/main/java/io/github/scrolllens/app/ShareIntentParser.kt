@@ -56,6 +56,26 @@ object ShareIntentParser {
         return "{\"type\":\"image\",\"imageBase64\":\"${escapeJsonString(base64Data)}\",\"mimeType\":\"${escapeJsonString(cleanMime)}\"$textField}"
     }
 
+    fun looksLikeExternalBookShare(text: String?): Boolean {
+        val trimmed = text?.trim().orEmpty()
+        if (trimmed.isEmpty() || trimmed.length > 1500) return false
+        val lower = trimmed.lowercase()
+        if (
+            lower.contains("fanqienovel.com") ||
+            lower.contains("changdunovel.com") ||
+            lower.contains("qidian.com")
+        ) {
+            return true
+        }
+        val hasPlatformWord = trimmed.contains("番茄") || trimmed.contains("起点")
+        val hasBookTitle = trimmed.contains('《') && trimmed.contains('》')
+        return hasPlatformWord && hasBookTitle
+    }
+
+    fun buildClipboardHintJson(text: String): String {
+        return "{\"text\":\"${escapeJsonString(text.trim())}\"}"
+    }
+
     fun encodeSharedImageUri(context: Context, uri: Uri, maxDim: Int = 1600): Pair<String, String>? {
         return try {
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }

@@ -63,6 +63,8 @@ interface AppState {
   actionError: string | null;
   externalBookModalOpen: boolean;
   externalBookPrefill: string;
+  localScanModalOpen: boolean;
+  clipboardBookHint: string | null;
   pendingChatImages: ChatImageAttachment[];
 
   setMode: (mode: AppMode) => void;
@@ -81,6 +83,10 @@ interface AppState {
   clearPendingChatDraft: () => void;
   openExternalBookModal: (prefill?: string) => void;
   closeExternalBookModal: () => void;
+  openLocalScanModal: () => void;
+  closeLocalScanModal: () => void;
+  setClipboardBookHint: (text: string | null) => void;
+  dismissClipboardBookHint: () => void;
   addPendingChatImage: (img: ChatImageAttachment) => void;
   removePendingChatImage: (id: string) => void;
   clearPendingChatImages: () => void;
@@ -134,6 +140,8 @@ export const useAppStore = create<AppState>((set, get) => ({
   actionError: null,
   externalBookModalOpen: false,
   externalBookPrefill: "",
+  localScanModalOpen: false,
+  clipboardBookHint: null,
   pendingChatImages: [],
 
   setMode: (mode) => set({ mode, mobileSidebarOpen: false }),
@@ -184,6 +192,11 @@ export const useAppStore = create<AppState>((set, get) => ({
     }),
   closeExternalBookModal: () =>
     set({ externalBookModalOpen: false, externalBookPrefill: "" }),
+  openLocalScanModal: () =>
+    set({ localScanModalOpen: true, mobileSidebarOpen: false }),
+  closeLocalScanModal: () => set({ localScanModalOpen: false }),
+  setClipboardBookHint: (clipboardBookHint) => set({ clipboardBookHint }),
+  dismissClipboardBookHint: () => set({ clipboardBookHint: null }),
   addPendingChatImage: (img) =>
     set((s) => ({
       pendingChatImages: [...s.pendingChatImages.slice(-2), img],

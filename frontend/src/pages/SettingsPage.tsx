@@ -4,6 +4,7 @@ import {
   CheckCircle2,
   Cpu,
   Download,
+  LogOut,
   RefreshCw,
   Shield,
   Smartphone,
@@ -25,7 +26,8 @@ import type {
 
 export function SettingsPage() {
   const { presets, providers, refreshProviders, setActiveView } = useAppStore();
-  const { user } = useAuthStore();
+  const { user, logout } = useAuthStore();
+  const [confirmLogout, setConfirmLogout] = useState(false);
 
   const [selectedPresetId, setSelectedPresetId] = useState<string>("deepseek");
   const [name, setName] = useState("DeepSeek");
@@ -553,6 +555,52 @@ export function SettingsPage() {
             </div>
           </section>
         )}
+
+        {/* Danger Zone: Relocated Logout at the Very Bottom to Prevent Accidental Taps */}
+        <section className="rounded-2xl border border-danger/40 bg-danger/5 p-4 sm:p-5">
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+            <div>
+              <h2 className="text-sm font-semibold text-danger">账号安全操作</h2>
+              <p className="mt-0.5 text-xs text-ink-secondary">
+                当前登录账号：<span className="font-medium text-ink">{user?.username ?? ""}</span>
+                {" · "}退出后需重新输入账号与密码登录。
+              </p>
+            </div>
+            <div className="flex shrink-0 items-center gap-2">
+              {confirmLogout ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmLogout(false)}
+                    className="sl-btn inline-flex h-10 sm:h-9 items-center justify-center rounded-xl border border-line bg-surface px-3.5 text-xs font-medium text-ink-secondary hover:text-ink"
+                  >
+                    取消
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setConfirmLogout(false);
+                      logout();
+                    }}
+                    className="sl-btn inline-flex h-10 sm:h-9 items-center justify-center gap-1.5 rounded-xl bg-danger px-4 text-xs font-semibold text-white shadow-sm hover:opacity-90"
+                  >
+                    <LogOut className="h-4 w-4" />
+                    <span>再次点击确认退出登录</span>
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setConfirmLogout(true)}
+                  className="sl-btn inline-flex h-10 sm:h-9 w-full sm:w-auto items-center justify-center gap-1.5 rounded-xl bg-danger px-4 text-xs font-semibold text-white shadow-sm hover:opacity-90"
+                >
+                  <LogOut className="h-4 w-4" />
+                  <span>退出账号登录</span>
+                </button>
+              )}
+            </div>
+          </div>
+        </section>
       </div>
     </div>
   );

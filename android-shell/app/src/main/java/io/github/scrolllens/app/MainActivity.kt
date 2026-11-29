@@ -1,11 +1,18 @@
 package io.github.scrolllens.app
 
 import android.annotation.SuppressLint
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
+import android.os.Looper
 import android.view.View
+import org.json.JSONArray
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 import android.widget.FrameLayout
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
@@ -42,6 +49,34 @@ class MainActivity : AppCompatActivity() {
     private var pageLoaded: Boolean = false
     @Volatile
     private var pendingShareJson: String? = null
+    @Volatile
+    private var pendingClipboardHintText: String? = null
+    private var lastPromptedClipboardText: String = ""
+
+    private val appPrefs by lazy {
+        getSharedPreferences("scroll_lens_prefs", Context.MODE_PRIVATE)
+    }
+
+    private val folderPickerLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == RESULT_OK) {
+            val uri = result.data?.data
+            if (uri != null) {
+                try {
+                    contentResolver.takePersistableUriPermission(
+                        uri,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    )
+                } catch (_: Exception) {
+                }
+                appPrefs.edit().putString(KEY_SAVED_SCAN_TREE_URI, uri.toString()).apply()
+                startScanForTreeUri(uri)
+                return@registerForActivityResult
+            }
+        }
+        dispatchLocalScanEvent("{\"type\":\"scan_cancelled\"}")
+    }
 
     private val serverConfigLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -304,6 +339,196 @@ class MainActivity : AppCompatActivity() {
         val current = pendingShareJson ?: ""
         pendingShareJson = null
         return current
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (!hasFocus) return
+        webView.postDelayed({
+            try {
+                val clip = readClipboardTextOnMain()
+                if (ShareIntentParser.looksLikeExternalBookShare(clip) && clip != lastPromptedClipboardText) {
+                    lastPromptedClipboardText = clip
+                    deliverClipboardHint(clip)
+                }
+            } catch (_: Exception) {
+            }
+        }, 120L)
+    }
+
+    private fun readClipboardTextOnMain(): String {
+        return try {
+            val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return ""
+            val item = cm.primaryClip?.getItemAt(0) ?: return ""
+            item.coerceToText(this)?.toString()?.trim().orEmpty()
+        } catch (_: Exception) {
+            ""
+        }
+    }
+
+    fun readClipboardTextSync(): String {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            return readClipboardTextOnMain()
+        }
+        val ref = AtomicReference("")
+        val latch = CountDownLatch(1)
+        runOnUiThread {
+            try {
+                ref.set(readClipboardTextOnMain())
+            } finally {
+                latch.countDown()
+            }
+        }
+        latch.await(600L, TimeUnit.MILLISECONDS)
+        return ref.get()
+    }
+
+    private fun deliverClipboardHint(text: String) {
+        pendingClipboardHintText = text
+        if (!pageLoaded) return
+        val hintJson = ShareIntentParser.buildClipboardHintJson(text)
+        webView.evaluateJavascript(
+            "(function(){ if (window.__scrollLensReceiveClipboardHint) { window.__scrollLensReceiveClipboardHint($hintJson); return 'ok'; } return 'wait'; })()"
+        ) { result ->
+            if (result == "\"ok\"") {
+                pendingClipboardHintText = null
+            }
+        }
+    }
+
+    fun consumePendingClipboardHint(): String {
+        val current = pendingClipboardHintText ?: ""
+        pendingClipboardHintText = null
+        return current
+    }
+
+    fun hasSavedScanFolder(): Boolean {
+        return getValidSavedTreeUri() != null
+    }
+
+    private fun getValidSavedTreeUri(): Uri? {
+        val raw = appPrefs.getString(KEY_SAVED_SCAN_TREE_URI, null)?.takeIf { it.isNotBlank() }
+            ?: return null
+        val uri = try {
+            Uri.parse(raw)
+        } catch (_: Exception) {
+            return null
+        }
+        val hasPerm = try {
+            contentResolver.persistedUriPermissions.any { it.uri == uri && it.isReadPermission }
+        } catch (_: Exception) {
+            false
+        }
+        return if (hasPerm) uri else null
+    }
+
+    fun triggerLocalBookScan(forcePickFolder: Boolean) {
+        val saved = if (!forcePickFolder) getValidSavedTreeUri() else null
+        if (saved != null) {
+            startScanForTreeUri(saved)
+            return
+        }
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
+            addFlags(
+                Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                    Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
+            )
+        }
+        try {
+            folderPickerLauncher.launch(intent)
+        } catch (e: Exception) {
+            val msg = ShareIntentParser.escapeJsonString(e.localizedMessage ?: "无法打开文件夹选择器")
+            dispatchLocalScanEvent("{\"type\":\"scan_error\",\"message\":\"$msg\"}")
+        }
+    }
+
+    private fun startScanForTreeUri(treeUri: Uri) {
+        dispatchLocalScanEvent("{\"type\":\"scan_started\"}")
+        Thread {
+            try {
+                val (folderName, items) = LocalBookScanner.scanTreeUri(this, treeUri)
+                val payload = LocalBookScanner.buildScanResultJson(folderName, items)
+                runOnUiThread { dispatchLocalScanEvent(payload) }
+            } catch (e: Exception) {
+                appPrefs.edit().remove(KEY_SAVED_SCAN_TREE_URI).apply()
+                val msg = ShareIntentParser.escapeJsonString(e.localizedMessage ?: "扫描本地目录失败")
+                runOnUiThread {
+                    dispatchLocalScanEvent("{\"type\":\"scan_error\",\"message\":\"$msg\"}")
+                }
+            }
+        }.start()
+    }
+
+    fun importScannedBookUris(urisJson: String, authToken: String) {
+        val serverUrl = serverStore.getActiveServer()?.url.orEmpty()
+        Thread {
+            val targets = mutableListOf<Pair<String, String>>()
+            try {
+                val arr = JSONArray(urisJson)
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i)
+                    if (obj != null) {
+                        val u = obj.optString("uri")
+                        val n = obj.optString("name", "novel_${i + 1}.txt")
+                        if (u.isNotBlank()) targets.add(Pair(u, n))
+                    } else {
+                        val u = arr.optString(i)
+                        if (u.isNotBlank()) targets.add(Pair(u, "novel_${i + 1}.txt"))
+                    }
+                }
+            } catch (e: Exception) {
+                val msg = ShareIntentParser.escapeJsonString(e.localizedMessage ?: "导入列表解析失败")
+                runOnUiThread {
+                    dispatchLocalScanEvent("{\"type\":\"scan_error\",\"message\":\"$msg\"}")
+                }
+                return@Thread
+            }
+
+            var imported = 0
+            var failed = 0
+            val errors = mutableListOf<String>()
+            val total = targets.size
+
+            targets.forEachIndexed { idx, (uriStr, fileName) ->
+                val escapedName = ShareIntentParser.escapeJsonString(fileName)
+                runOnUiThread {
+                    dispatchLocalScanEvent(
+                        "{\"type\":\"import_progress\",\"current\":${idx + 1},\"total\":$total,\"name\":\"$escapedName\"}"
+                    )
+                }
+                val (ok, detail) = LocalBookScanner.uploadBookUri(
+                    context = this,
+                    serverBaseUrl = serverUrl,
+                    authToken = authToken,
+                    fileUri = Uri.parse(uriStr),
+                    fileName = fileName
+                )
+                if (ok) {
+                    imported += 1
+                } else {
+                    failed += 1
+                    errors.add(detail)
+                }
+            }
+
+            val errsJson = errors.joinToString(",") { "\"${ShareIntentParser.escapeJsonString(it)}\"" }
+            runOnUiThread {
+                dispatchLocalScanEvent(
+                    "{\"type\":\"import_done\",\"imported\":$imported,\"failed\":$failed,\"errors\":[$errsJson]}"
+                )
+            }
+        }.start()
+    }
+
+    private fun dispatchLocalScanEvent(eventJson: String) {
+        webView.evaluateJavascript(
+            "(function(){ if (window.__scrollLensLocalScanEvent) { window.__scrollLensLocalScanEvent($eventJson); } })()",
+            null
+        )
+    }
+
+    companion object {
+        private const val KEY_SAVED_SCAN_TREE_URI = "saved_scan_tree_uri"
     }
 
     @Suppress("DEPRECATION")

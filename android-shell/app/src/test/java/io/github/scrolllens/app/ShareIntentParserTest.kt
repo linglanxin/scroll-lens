@@ -40,4 +40,15 @@ class ShareIntentParserTest {
         assertTrue(json.contains("\"mimeType\":\"image/jpeg\""))
         assertTrue(json.contains("\"text\":\"这是谁？\""))
     }
+
+    @Test
+    fun looksLikeExternalBookShareRecognizesFanqieAndQidian() {
+        assertTrue(ShareIntentParser.looksLikeExternalBookShare("https://fanqienovel.com/page/7143038691944959011"))
+        assertTrue(ShareIntentParser.looksLikeExternalBookShare("我在起点看《诡秘之主》"))
+        assertTrue(ShareIntentParser.looksLikeExternalBookShare("番茄小说《十日终焉》太好看了"))
+        assertTrue(!ShareIntentParser.looksLikeExternalBookShare("普通剪贴板文本 hello world"))
+        assertTrue(!ShareIntentParser.looksLikeExternalBookShare(null))
+        val hintJson = ShareIntentParser.buildClipboardHintJson("我在起点看《诡秘之主》")
+        assertTrue(hintJson.contains("\"text\":\"我在起点看《诡秘之主》\""))
+    }
 }
