@@ -2,7 +2,6 @@ import { useRef, useState } from "react";
 import {
   FilePlus2,
   FileText,
-  LogOut,
   MoreVertical,
   Plus,
   Smartphone,
@@ -42,7 +41,7 @@ export function MobileBookshelf() {
     setNovelTab,
     openExternalBookModal,
   } = useAppStore();
-  const { user, logout } = useAuthStore();
+  const { user } = useAuthStore();
   const { newSession } = useChatStore();
 
   const bookInputRef = useRef<HTMLInputElement>(null);
@@ -475,8 +474,8 @@ export function MobileBookshelf() {
         {/* Bottom subtle account & server strip */}
         <div className="mt-8 flex items-center justify-between gap-2 border-t border-line pt-4 text-xs text-ink-muted">
           <span className="truncate">当前账号：{user?.username ?? ""}</span>
-          <div className="flex shrink-0 items-center gap-2">
-            {hasAndroidBridge && (
+          {hasAndroidBridge && (
+            <div className="flex shrink-0 items-center gap-2">
               <button
                 type="button"
                 onClick={() => window.ScrollLensApp?.openServerConfig()}
@@ -485,16 +484,8 @@ export function MobileBookshelf() {
                 <Smartphone className="h-3.5 w-3.5" />
                 <span>切换服务器</span>
               </button>
-            )}
-            <button
-              type="button"
-              onClick={logout}
-              className="inline-flex h-9 items-center gap-1 rounded-xl border border-line bg-surface px-2.5 text-xs text-ink-secondary hover:text-danger"
-            >
-              <LogOut className="h-3.5 w-3.5" />
-              <span>退出</span>
-            </button>
-          </div>
+            </div>
+          )}
         </div>
       </div>
     </div>

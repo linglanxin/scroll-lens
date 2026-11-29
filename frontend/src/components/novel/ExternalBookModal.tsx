@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { BookOpen, Link2, Loader2, Sparkles, X } from "lucide-react";
+import { BookOpen, ClipboardPaste, Link2, Loader2, Sparkles, X } from "lucide-react";
 import { booksApi } from "../../api/books";
 import { useAppStore } from "../../stores/appStore";
 
@@ -84,6 +84,28 @@ export function ExternalBookModal() {
 
   if (!externalBookModalOpen) return null;
 
+  async function handlePasteClipboard() {
+    setErrorMsg(null);
+    let clipText = "";
+    try {
+      const bridgeText = window.ScrollLensApp?.readClipboardText?.();
+      if (bridgeText) {
+        clipText = bridgeText;
+      } else if (navigator.clipboard?.readText) {
+        clipText = await navigator.clipboard.readText();
+      }
+    } catch {
+      // ignore permission denial
+    }
+    const trimmed = clipText.trim();
+    if (!trimmed) {
+      setErrorMsg("剪贴板为空，或浏览器未授予剪贴板读取权限，请直接粘贴到上方输入框。");
+      return;
+    }
+    setShareInput(trimmed);
+    void runPreview(trimmed);
+  }
+
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     if (!title.trim()) {
@@ -148,23 +170,34 @@ export function ExternalBookModal() {
               placeholder="例如：我在番茄小说看《十日终焉》，看到第128章 https://fanqienovel.com/page/..."
               className="mt-1.5 w-full rounded-xl border border-line bg-elevated px-3 py-2 text-xs leading-relaxed text-ink placeholder:text-ink-muted focus:border-accent focus:outline-none"
             />
-            <div className="mt-2 flex items-center justify-between gap-2">
+            <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
               <span className="text-[11px] text-ink-muted">
                 不抓取付费正文，仅识别公开书名/简介与进度锁
               </span>
-              <button
-                type="button"
-                disabled={parsing || !shareInput.trim()}
-                onClick={() => void runPreview(shareInput)}
-                className="sl-btn inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-accent/40 bg-accent-soft px-3 text-xs font-medium text-accent hover:bg-accent hover:text-accent-fg disabled:opacity-45"
-              >
-                {parsing ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                ) : (
-                  <Sparkles className="h-3.5 w-3.5" />
-                )}
-                <span>{parsing ? "识别中..." : "识别链接 / 口令"}</span>
-              </button>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  disabled={parsing}
+                  onClick={() => void handlePasteClipboard()}
+                  className="sl-btn inline-flex h-8 items-center gap-1 rounded-lg border border-line bg-elevated px-2.5 text-xs font-medium text-ink-secondary hover:border-line-strong hover:text-ink disabled:opacity-45"
+                >
+                  <ClipboardPaste className="h-3.5 w-3.5" />
+                  <span>粘贴剪贴板</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={parsing || !shareInput.trim()}
+                  onClick={() => void runPreview(shareInput)}
+                  className="sl-btn inline-flex h-8 items-center gap-1.5 rounded-lg border border-accent/40 bg-accent-soft px-3 text-xs font-medium text-accent hover:bg-accent hover:text-accent-fg disabled:opacity-45"
+                >
+                  {parsing ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Sparkles className="h-3.5 w-3.5" />
+                  )}
+                  <span>{parsing ? "识别中..." : "识别链接 / 口令"}</span>
+                </button>
+              </div>
             </div>
           </div>
 

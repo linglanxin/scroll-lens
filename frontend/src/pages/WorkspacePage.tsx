@@ -5,6 +5,7 @@ import { ChatArea } from "../components/chat/ChatArea";
 import { NovelCardsView } from "../components/novel/NovelCardsView";
 import { NovelReaderView } from "../components/novel/NovelReaderView";
 import { ExternalBookModal } from "../components/novel/ExternalBookModal";
+import { LocalBookScanModal } from "../components/novel/LocalBookScanModal";
 import { MobileBookshelf } from "../components/mobile/MobileBookshelf";
 import { NovelRightPanel } from "../components/novel/NovelRightPanel";
 import { DocumentRightPanel } from "../components/document/DocumentRightPanel";
@@ -41,6 +42,9 @@ export function WorkspacePage() {
     uploadDoc,
     actionError,
     clearActionError,
+    clipboardBookHint,
+    openExternalBookModal,
+    dismissClipboardBookHint,
   } = useAppStore();
 
   const { loadSessions } = useChatStore();
@@ -223,12 +227,40 @@ export function WorkspacePage() {
       {/* Mobile Bookshelf Landing View (< md when mobileView === "shelf") */}
       {mobileView === "shelf" && <MobileBookshelf />}
 
-      {/* Center Chat Stage (always visible on Desktop >= md; visible on Mobile when mobileView === "workspace") */}
+      {/* Main Workspace Area */}
       <main
         className={`${
           mobileView === "shelf" ? "hidden md:flex" : "flex"
         } flex-1 flex-col min-w-0 min-h-0`}
       >
+        {clipboardBookHint && (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-accent/35 bg-accent-soft/80 px-3.5 py-2 text-xs text-ink shrink-0">
+            <span className="truncate font-medium">
+              检测到剪贴板外部书籍口令/链接：
+              <span className="ml-1 font-normal text-ink-secondary">{clipboardBookHint}</span>
+            </span>
+            <div className="flex shrink-0 items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  const raw = clipboardBookHint;
+                  dismissClipboardBookHint();
+                  openExternalBookModal(raw);
+                }}
+                className="rounded-lg bg-accent px-2.5 py-1 text-[11px] font-medium text-accent-fg"
+              >
+                一键识别加入书架
+              </button>
+              <button
+                type="button"
+                onClick={dismissClipboardBookHint}
+                className="text-[11px] text-ink-secondary underline"
+              >
+                忽略
+              </button>
+            </div>
+          </div>
+        )}
         {dropProgress && (
           <div className="flex items-center gap-2 border-b border-accent/30 bg-accent-soft/70 px-4 py-1.5 text-xs text-ink shrink-0">
             <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-accent" />
@@ -395,6 +427,7 @@ export function WorkspacePage() {
       )}
 
       <ExternalBookModal />
+      <LocalBookScanModal />
     </div>
   );
 }

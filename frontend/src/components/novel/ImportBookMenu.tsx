@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { ChevronDown, Link2, Plus, Upload } from "lucide-react";
+import { ChevronDown, FolderSearch, Link2, Plus, Upload } from "lucide-react";
+import { useAppStore } from "../../stores/appStore";
 
 interface ImportBookMenuProps {
   variant?: "sidebar" | "mobile-header" | "cta" | "compact";
@@ -7,6 +8,7 @@ interface ImportBookMenuProps {
   disabled?: boolean;
   uploading?: boolean;
   label?: string;
+  onSelectAutoScan?: () => void;
   onSelectLocal: () => void;
   onSelectExternal: () => void;
 }
@@ -17,11 +19,13 @@ export function ImportBookMenu({
   disabled = false,
   uploading = false,
   label,
+  onSelectAutoScan,
   onSelectLocal,
   onSelectExternal,
 }: ImportBookMenuProps) {
   const [open, setOpen] = useState(false);
   const wrapRef = useRef<HTMLDivElement>(null);
+  const openLocalScanModal = useAppStore((s) => s.openLocalScanModal);
 
   useEffect(() => {
     if (!open) return;
@@ -78,7 +82,7 @@ export function ImportBookMenu({
       {open && (
         <div
           role="menu"
-          className={`sl-animate-pop absolute top-full mt-1.5 z-50 w-60 rounded-2xl border border-line-strong bg-surface p-1.5 shadow-xl ${
+          className={`sl-animate-pop absolute top-full mt-1.5 z-50 w-64 rounded-2xl border border-line-strong bg-surface p-1.5 shadow-xl ${
             align === "left" ? "left-0" : "right-0"
           }`}
         >
@@ -87,17 +91,43 @@ export function ImportBookMenu({
             role="menuitem"
             onClick={() => {
               setOpen(false);
-              onSelectLocal();
+              if (onSelectAutoScan) {
+                onSelectAutoScan();
+              } else {
+                openLocalScanModal();
+              }
             }}
             className="flex w-full items-start gap-2.5 rounded-xl px-2.5 py-2.5 text-left transition hover:bg-hover"
           >
             <span className="mt-0.5 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-accent-soft text-accent">
+              <FolderSearch className="h-4 w-4" />
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="block text-xs font-semibold text-ink">
+                自动扫描本地书
+              </span>
+              <span className="mt-0.5 block text-[11px] leading-snug text-ink-muted">
+                扫描指定书库目录，自动识别电子书并去重批量导入
+              </span>
+            </span>
+          </button>
+
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              setOpen(false);
+              onSelectLocal();
+            }}
+            className="mt-0.5 flex w-full items-start gap-2.5 rounded-xl px-2.5 py-2.5 text-left transition hover:bg-hover"
+          >
+            <span className="mt-0.5 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-line bg-elevated text-accent">
               <Upload className="h-4 w-4" />
             </span>
             <span className="min-w-0 flex-1">
-              <span className="block text-xs font-semibold text-ink">本地书籍</span>
+              <span className="block text-xs font-semibold text-ink">选择本地文件</span>
               <span className="mt-0.5 block text-[11px] leading-snug text-ink-muted">
-                导入 TXT / EPUB / MOBI / PDF 等，开启原文逐字核验
+                手动选取 TXT / EPUB / MOBI / PDF 等，开启全文核验
               </span>
             </span>
           </button>
@@ -111,7 +141,7 @@ export function ImportBookMenu({
             }}
             className="mt-0.5 flex w-full items-start gap-2.5 rounded-xl px-2.5 py-2.5 text-left transition hover:bg-hover"
           >
-            <span className="mt-0.5 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-elevated text-accent border border-line">
+            <span className="mt-0.5 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-line bg-elevated text-accent">
               <Link2 className="h-4 w-4" />
             </span>
             <span className="min-w-0 flex-1">

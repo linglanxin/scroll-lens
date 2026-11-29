@@ -14,6 +14,7 @@ import {
   Check,
   Cpu,
   FileText,
+  FolderSearch,
   ImagePlus,
   Link2,
   ListTree,
@@ -137,6 +138,7 @@ export function PromptBar({
     addPendingChatImage,
     removePendingChatImage,
     openExternalBookModal,
+    openLocalScanModal,
   } = useAppStore();
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -1140,18 +1142,32 @@ export function PromptBar({
               </button>
 
               {attachMenuOpen && mode === "novel" && (
-                <div className="sl-animate-pop absolute bottom-full left-0 z-40 mb-2 w-56 rounded-2xl border border-line-strong bg-surface p-1.5 shadow-xl">
+                <div className="sl-animate-pop absolute bottom-full left-0 z-40 mb-2 w-60 rounded-2xl border border-line-strong bg-surface p-1.5 shadow-xl">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAttachMenuOpen(false);
+                      openLocalScanModal();
+                    }}
+                    className="flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left text-xs text-ink hover:bg-hover"
+                  >
+                    <FolderSearch className="h-3.5 w-3.5 text-accent" />
+                    <div>
+                      <div className="font-medium">自动扫描本地书</div>
+                      <div className="text-[10px] text-ink-muted">扫描文件夹自动识别批量导入</div>
+                    </div>
+                  </button>
                   <button
                     type="button"
                     onClick={() => {
                       setAttachMenuOpen(false);
                       uploadInputRef.current?.click();
                     }}
-                    className="flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left text-xs text-ink hover:bg-hover"
+                    className="mt-0.5 flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left text-xs text-ink hover:bg-hover"
                   >
                     <Upload className="h-3.5 w-3.5 text-accent" />
                     <div>
-                      <div className="font-medium">本地书籍</div>
+                      <div className="font-medium">选择本地文件</div>
                       <div className="text-[10px] text-ink-muted">{NOVEL_FORMAT_SUMMARY}</div>
                     </div>
                   </button>

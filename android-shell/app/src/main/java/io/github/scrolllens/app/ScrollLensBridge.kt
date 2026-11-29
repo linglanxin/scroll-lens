@@ -37,4 +37,31 @@ class ScrollLensBridge(
     fun consumePendingShare(): String {
         return (activity as? MainActivity)?.consumePendingShare() ?: ""
     }
+
+    @JavascriptInterface
+    fun readClipboardText(): String {
+        return (activity as? MainActivity)?.readClipboardTextSync() ?: ""
+    }
+
+    @JavascriptInterface
+    fun consumePendingClipboardHint(): String {
+        return (activity as? MainActivity)?.consumePendingClipboardHint() ?: ""
+    }
+
+    @JavascriptInterface
+    fun hasSavedScanFolder(): Boolean {
+        return (activity as? MainActivity)?.hasSavedScanFolder() ?: false
+    }
+
+    @JavascriptInterface
+    fun scanLocalBooks(forcePickFolder: Boolean) {
+        activity.runOnUiThread {
+            (activity as? MainActivity)?.triggerLocalBookScan(forcePickFolder)
+        }
+    }
+
+    @JavascriptInterface
+    fun importScannedBooks(urisJson: String, authToken: String) {
+        (activity as? MainActivity)?.importScannedBookUris(urisJson, authToken)
+    }
 }

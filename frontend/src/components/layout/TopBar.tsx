@@ -3,14 +3,12 @@ import {
   BookOpen,
   FileText,
   History,
-  LogOut,
   Moon,
   PanelRight,
   Settings,
   Sun,
 } from "lucide-react";
 import { useAppStore } from "../../stores/appStore";
-import { useAuthStore } from "../../stores/authStore";
 import { useChatStore } from "../../stores/chatStore";
 import { BrandLogo } from "../common/BrandLogo";
 
@@ -33,7 +31,6 @@ export function TopBar() {
     rightPanelOpen,
     setRightPanelOpen,
   } = useAppStore();
-  const { user, logout } = useAuthStore();
   const { chatView, sessions, openOverview, returnToChat } = useChatStore();
 
   const activeBook = books.find((b) => b.id === selectedBookId) ?? null;
@@ -78,14 +75,6 @@ export function TopBar() {
                 aria-label="切换主题"
               >
                 {theme === "light" ? <Moon className="h-4 w-4" /> : <Sun className="h-4 w-4" />}
-              </button>
-              <button
-                type="button"
-                onClick={logout}
-                className="inline-flex h-10 w-10 items-center justify-center rounded-xl text-ink-secondary hover:bg-hover hover:text-danger"
-                aria-label="退出登录"
-              >
-                <LogOut className="h-4 w-4" />
               </button>
             </div>
           </>
@@ -290,16 +279,6 @@ export function TopBar() {
           >
             <Settings className="h-4 w-4 shrink-0" />
             <span>设置</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={logout}
-            className="sl-btn inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-ink-secondary hover:bg-hover hover:text-danger"
-            title={`退出登录 (${user?.username ?? ""})`}
-            aria-label="退出登录"
-          >
-            <LogOut className="h-4 w-4" />
           </button>
         </div>
       </div>

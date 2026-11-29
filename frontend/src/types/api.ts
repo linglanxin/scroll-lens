@@ -92,6 +92,38 @@ export interface IncomingSharePayload {
   mimeType?: string;
 }
 
+export interface ScannedLocalBook {
+  id: string;
+  uri?: string;
+  file?: File;
+  name: string;
+  title: string;
+  ext: string;
+  sizeBytes: number;
+  lastModified: number;
+  relativePath?: string;
+}
+
+export type AndroidScanEvent =
+  | { type: "scan_started" }
+  | {
+      type: "scan_result";
+      folderName: string;
+      items: Array<{
+        uri: string;
+        name: string;
+        title: string;
+        ext: string;
+        sizeBytes: number;
+        lastModified: number;
+        relativePath: string;
+      }>;
+    }
+  | { type: "scan_cancelled" }
+  | { type: "scan_error"; message: string }
+  | { type: "import_progress"; current: number; total: number; name: string }
+  | { type: "import_done"; imported: number; failed: number; errors: string[] };
+
 export interface BookDetail extends Book {
   alias_count: number;
   wiki_count: number;
@@ -427,8 +459,15 @@ declare global {
       getAppVersion?: () => string;
       setSystemTheme?: (isDark: boolean) => void;
       consumePendingShare?: () => string;
+      readClipboardText?: () => string;
+      consumePendingClipboardHint?: () => string;
+      hasSavedScanFolder?: () => boolean;
+      scanLocalBooks?: (forcePickFolder: boolean) => void;
+      importScannedBooks?: (urisJson: string, authToken: string) => void;
     };
     __scrollLensHandleBack?: () => boolean;
     __scrollLensReceiveShare?: (payload: IncomingSharePayload) => void;
+    __scrollLensReceiveClipboardHint?: (payload: { text: string }) => void;
+    __scrollLensLocalScanEvent?: (event: AndroidScanEvent) => void;
   }
 }

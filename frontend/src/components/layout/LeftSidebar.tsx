@@ -5,7 +5,6 @@ import {
   FilePlus2,
   LayoutGrid,
   Lock,
-  LogOut,
   MessageSquarePlus,
   Moon,
   Smartphone,
@@ -16,7 +15,6 @@ import {
   X,
 } from "lucide-react";
 import { useAppStore } from "../../stores/appStore";
-import { useAuthStore } from "../../stores/authStore";
 import { useChatStore } from "../../stores/chatStore";
 import { ImportBookMenu } from "../novel/ImportBookMenu";
 import {
@@ -58,7 +56,6 @@ export function LeftSidebar({ onDragCleanup, onAppendDropNotice }: LeftSidebarPr
     theme,
     toggleTheme,
   } = useAppStore();
-  const { user, logout } = useAuthStore();
   const hasAndroidBridge = Boolean(window.ScrollLensApp?.openServerConfig);
 
   const {
@@ -581,17 +578,6 @@ export function LeftSidebar({ onDragCleanup, onAppendDropNotice }: LeftSidebarPr
             <span>服务器</span>
           </button>
         )}
-
-        <button
-          type="button"
-          onClick={logout}
-          className="sl-btn flex h-10 items-center justify-center gap-1 rounded-xl border border-line bg-surface px-3 text-xs font-medium text-ink-secondary hover:text-danger"
-          title={`退出登录 (${user?.username ?? ""})`}
-          aria-label="退出登录"
-        >
-          <LogOut className="h-4 w-4" />
-          <span>退出</span>
-        </button>
       </div>
     </aside>
   );

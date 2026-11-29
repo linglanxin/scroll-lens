@@ -20,8 +20,14 @@ export function App() {
     window.__scrollLensReceiveShare = (payload) => {
       useAppStore.getState().handleIncomingShare(payload);
     };
+    window.__scrollLensReceiveClipboardHint = (payload) => {
+      if (payload?.text) {
+        useAppStore.getState().setClipboardBookHint(payload.text);
+      }
+    };
     return () => {
       delete window.__scrollLensReceiveShare;
+      delete window.__scrollLensReceiveClipboardHint;
     };
   }, []);
 
@@ -38,6 +44,10 @@ export function App() {
           } catch {
             // ignore malformed share payload
           }
+        }
+        const clipHint = window.ScrollLensApp?.consumePendingClipboardHint?.();
+        if (clipHint) {
+          useAppStore.getState().setClipboardBookHint(clipHint);
         }
       });
     }
