@@ -245,11 +245,13 @@ def _build_companion_novel_system_prompt(
         "discuss": "【当前情景：防剧透推演】围绕已读进度展开设定讨论与合理推测，绝不提前揭示后续反转或结局。",
     }.get(scenario, "")
 
+    author_seg = f" · 作者：{author}" if author else ""
+    synopsis_line = f"作品公开简介：{synopsis}\n" if synopsis else ""
+
     return (
         f"你是 ScrollLens（卷镜）网文伴读助手，当前正在陪读《{book_title}》"
-        f"（来源：{platform_label}"
-        f"{f' · 作者：{author}' if author else ''}；当前防剧透进度锁：**{progress_label}**）。\n"
-        f"{f'作品公开简介：{synopsis}\\n' if synopsis else ''}\n"
+        f"（来源：{platform_label}{author_seg}；当前防剧透进度锁：**{progress_label}**）。\n"
+        f"{synopsis_line}\n"
         "⚠️ 当前状态说明：本书通过外部分享链接/书名添加，**暂未导入本地全文章节原文**。\n"
         "请严格遵守以下规则：\n"
         f"1. **防剧透绝对红线**：绝不剧透、暗示或提前总结 **{progress_label}** 之后的剧情、隐藏身份或结局。\n"
